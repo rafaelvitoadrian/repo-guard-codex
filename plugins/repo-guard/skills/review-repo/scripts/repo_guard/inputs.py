@@ -112,7 +112,15 @@ def records(data):
                     "guard_id": item.get("partialFingerprints", {}).get("repoGuard/v1"),
                     "path": unquote(uri) if uri else None,
                     "line": loc.get("region", {}).get("startLine"),
-                    "severity": item.get("level", "warning"),
+                    "severity": item.get("properties", {}).get(
+                        "severity", item.get("level", "warning")
+                    )
+                    if item.get("partialFingerprints", {}).get("repoGuard/v1")
+                    else item.get("level", "warning"),
+                    "root_cause": item.get("properties", {}).get("root_cause"),
+                    "source_confidence": item.get("properties", {}).get(
+                        "source_confidence"
+                    ),
                 }
     else:
         for item in array(doc["findings"] if isinstance(doc, dict) else doc):
@@ -139,6 +147,14 @@ def parse(data, source):
             level = clean(r.get("severity", "unknown")).lower()
             if level not in LEVELS:
                 raise ValueError("Unsupported severity")
+            confidence = r.get("source_confidence", r.get("confidence")) or "unknown"
+            if confidence not in ("low", "medium", "high"):
+                confidence = "unknown"
+            cause = r.get("root_cause")
+            if cause:
+                cause = clean(cause)
+                if not re.fullmatch("rg-[0-9a-f]{16}", cause):
+                    cause = "rg-" + digest(cause.encode())[:16]
             # Do not retain message, excerpts, raw secrets or a scanner's verdict.
             identity = [rule, path, line]
             key = digest(json.dumps(identity, ensure_ascii=True).encode())[:16]
@@ -155,6 +171,8 @@ def parse(data, source):
                     "path": path,
                     "line": line,
                     "severity": LEVELS[level],
+                    "root_cause": cause or None,
+                    "source_confidence": confidence,
                     "sources": [source],
                     "count": 1,
                     "status": "needs-review",
@@ -182,6 +200,10 @@ def merge(rows):
         row = result[key]
         if (row["rule"], row["path"]) != (item["rule"], item["path"]):
             raise ValueError("Conflicting fingerprint across rules or files")
+        if row.get("root_cause") != item.get("root_cause"):
+            row["root_cause"] = None
+        if row.get("source_confidence") != item.get("source_confidence"):
+            row["source_confidence"] = "unknown"
         row["count"] += item["count"]
         row["sources"] = sorted(set(row["sources"] + item["sources"]))
         priority = ["unknown", "info", "low", "medium", "high", "critical"]

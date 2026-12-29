@@ -1,0 +1,174 @@
+"""Keyboard-driven dashboard. Render journal snapshots without running project code."""
+
+import time
+from collections import Counter
+
+from . import runs
+from .inputs import tree
+from .metadata import redact
+from .reports import location
+
+
+def content(run, page, paths, selected=None):
+    rows = run["rows"]
+    panels = run.get("panels", [])
+    patch = run.get("patch", {})
+    if page == "Findings":
+        return [
+            f"{r['id']}  {r['status']:<12} {r.get('rigor', 0):3}  {r.get('confidence', '-'):<7} {r['rule']} · {location(r)}"
+            for r in rows
+        ]
+    if page == "Map":
+        counts = Counter(r["path"] for r in rows)
+        if selected is not None:
+            return [f"{counts[p]:4}  {p}" for p in paths[selected]]
+        lines = []
+        for name, deps in run.get("context", {}).get("components", {}).items():
+            lines.append("  " + name + " → " + (", ".join(deps) or "—"))
+        largest = max((len(group) for group in paths.values()), default=1)
+        return [
+            f"{d:<23} {'█' * max(1, int(16 * len(group) / largest)):<16} {len(group):5} files   {sum(counts[p] for p in group):4} findings"
+            for d, group in paths.items()
+        ] + lines
+    if page == "Votes":
+        lines = []
+        for p in reversed(panels):
+            lines.append(
+                f"{p['target']} · {p.get('provider', 'codex')} · {p['result']} · USD {p.get('estimated_usd', '?')}"
+            )
+            for v in p["votes"]:
+                u = v.get("usage") or {}
+                lines.append(
+                    f"  {v['actor']:<22} {v['state']:<12} {v.get('verdict', '—'):<13} in {u.get('input_tokens', '?')} out {u.get('output_tokens', '?')}"
+                )
+                if v.get("evidence"):
+                    lines.append("    " + v["evidence"])
+        return lines
+    if page == "Activity":
+        lines = []
+        for p in panels:
+            lines.append((p["started"], p["target"], "start"))
+            lines.extend(p.get("timeline", []))
+            if p.get("finished"):
+                lines.append((p["finished"], p["target"], p["result"]))
+        return [
+            time.strftime("%H:%M:%S", time.localtime(t)) + f"  {role:<24} {state}"
+            for t, role, state in reversed(lines)
+        ]
+    if page == "Patches" and patch:
+        return (
+            [f"{patch['decision']} · panel {patch.get('panel', 'pending')}"]
+            + [f"{name:<28} {sha[:16]}" for name, sha in patch["files"].items()]
+            + [
+                f"test {t['command'][:12]} · before {t['before']} → after {t['after']}"
+                for t in patch.get("regressions", [])
+            ]
+        )
+    return []
+
+
+def fullscreen(key):
+    try:
+        import curses
+    except ImportError as exc:
+        raise ValueError("Use dashboard --menu on terminals without curses") from exc
+    pages = ["Findings", "Map", "Votes", "Activity", "Patches"]
+
+    def loop(screen):
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        screen.timeout(500)
+        index = pos = 0
+        revision = selected = None
+        paths = {}
+        while True:
+            run = runs.read(key, False)
+            if index == 1 and run["rev"] != revision:
+                paths = {}
+                revision = run["rev"]
+                selected = None
+                for path in sorted(tree(revision)):
+                    group = path.split("/")[0] if "/" in path else "/"
+                    paths.setdefault(group, []).append(path)
+            height, width = screen.getmaxyx()
+            screen.erase()
+
+            def put(y, message, style=0, width=width, height=height):
+                if 0 <= y < height and width > 1:
+                    safe = "".join(
+                        c if c.isprintable() else "?" for c in redact(message)
+                    )
+                    try:
+                        screen.addnstr(y, 0, safe, width - 1, style)
+                    except curses.error:
+                        pass
+
+            c = run.get("coverage", {})
+            panels = run.get("panels", [])
+            usage = [v.get("usage") or {} for p in panels for v in p["votes"]]
+            tokens = sum(
+                u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in usage
+            )
+            partial = "+" if any(not u for u in usage) else ""
+            budget = panels[-1].get("budget") if panels else None
+            put(
+                0,
+                f" REPO GUARD    {run['rev'][:10]}   {run['stage']}  {run['processed']}/{len(run['inputs'])} reports    {tokens}{partial} tokens / {budget or '—'}",
+                curses.A_BOLD,
+            )
+            put(
+                1,
+                f" Locations {c.get('located', 0)}/{len(run['rows'])}    Reviewed {c.get('reviewed', 0)}    Decisions {c.get('decided', 0)}    {run['id']}",
+            )
+            put(
+                3,
+                "    ".join(f"[{p}]" if n == index else p for n, p in enumerate(pages)),
+                curses.A_REVERSE,
+            )
+            lines = content(run, pages[index], paths, selected) or ["—"]
+            pos = max(0, min(pos, len(lines) - 1))
+            size = max(1, height - 7)
+            start = max(0, pos - size + 1)
+            for i in range(start, min(len(lines), start + size)):
+                put(
+                    5 + i - start,
+                    ("› " if pos == i else "  ") + lines[i],
+                    curses.A_REVERSE if i == pos else 0,
+                )
+            put(
+                height - 1,
+                f" {pos + 1}/{len(lines)}   ← → Tab  •  ↑ ↓ j k  •  Enter folder  •  Esc back  •  q quit",
+                curses.A_BOLD,
+            )
+            screen.refresh()
+            ch = screen.getch()
+            if ch in (ord("q"), ord("Q")):
+                break
+            if ch in (curses.KEY_LEFT, curses.KEY_RIGHT, 9, ord("h"), ord("l")):
+                index = (
+                    index + (-1 if ch in (curses.KEY_LEFT, ord("h")) else 1)
+                ) % len(pages)
+                pos = 0
+                selected = None
+            if ch in (curses.KEY_DOWN, ord("j"), curses.KEY_NPAGE):
+                pos += size if ch == curses.KEY_NPAGE else 1
+            if ch in (curses.KEY_UP, ord("k"), curses.KEY_PPAGE):
+                pos -= size if ch == curses.KEY_PPAGE else 1
+            if ch == 27:
+                selected = None
+                pos = 0
+            if (
+                ch in (10, 13, curses.KEY_ENTER)
+                and index == 1
+                and selected is None
+                and pos < len(paths)
+            ):
+                selected = list(paths)[pos]
+                pos = 0
+
+    try:
+        curses.wrapper(loop)
+    except curses.error as exc:
+        raise ValueError("Use dashboard --menu on this terminal") from exc

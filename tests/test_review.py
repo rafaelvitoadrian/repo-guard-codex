@@ -70,7 +70,7 @@ class Review(unittest.TestCase):
         v = {"actor": "triage", "verdict": "verified", "evidence": "demo example"}
         doc = {
             "run": self.state()["id"],
-            "revision": revision or self.base,
+            "revision": revision or self.state()["rev"],
             "decisions": [
                 {
                     "id": self.row()["id"],
@@ -149,7 +149,10 @@ class Review(unittest.TestCase):
         self.cli("export", "latest", "public")
         for f in (self.repo / "public").iterdir():
             self.assertNotIn("SUPERPRIVATE", f.read_text())
-            self.assertIn("REDACTED", f.read_text())
+            if f.name == ".gitignore":
+                self.assertEqual(f.read_text(), "*\n")
+            else:
+                self.assertIn("REDACTED", f.read_text())
 
     def test_panel_sessions(self):
         # Deliberately simulate the JSONL boundary without account access.
@@ -190,6 +193,9 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tok
         self.cli(*cmd, "--send", env=env)
         self.assertEqual(self.row()["status"], "verified")
         self.assertEqual(len(self.row()["reviews"]), 3)
+        self.assertEqual(self.row()["rigor"], 100)
+        self.assertEqual(self.row()["confidence"], "high")
+        self.assertTrue(self.state()["panels"][-1]["timeline"])
         live = self.cli("live", "latest", "--once")
         self.assertIn("Token tercatat 90", live)
         self.assertNotIn("SECRET-CANARY", live)
@@ -210,6 +216,15 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tok
         self.cli(*pcmd, env=env)
         self.assertEqual(self.state()["patch"]["panel"], "approve")
         self.assertEqual(self.state()["patch"]["decision"], "pending")
+
+        self.cli("patches", "latest", "--mark", "accepted")
+        self.assertEqual(self.state()["patch"]["decision"], "accepted")
+        state = self.state()
+        state["panels"][-1]["binding"] = "invalid"
+        self.latest().write_text(json.dumps(state))
+        self.cli("patches", "latest", "--mark", "accepted", code=2)
+
+        self.assertIn("pending", self.cli("patches", "latest"))
 
     def test_policy_inline(self):
         self.cli("ci", "--fail-on", "low", code=3)
@@ -314,6 +329,7 @@ else:
                 "findings.json",
                 "findings.jsonl",
                 "results.sarif",
+                ".gitignore",
             },
         )
         self.assertIn("&lt;script&gt;", (out / "index.html").read_text())
@@ -376,13 +392,190 @@ else:
         self.assertEqual(count, self.git("count-objects"))
         self.assertIn("+    return 7", self.cli("patches", "latest", "--show"))
         self.cli("patches", "latest", "--mark", "rejected")
-        self.cli("dashboard", data="1\np\naccepted\nq\n")
-        self.assertEqual(self.state()["patch"]["decision"], "accepted")
+        self.cli("patches", "latest", "--mark", "accepted", code=2)
+        self.assertEqual(self.state()["patch"]["decision"], "rejected")
         self.assertEqual(target.read_text(), old)
         self.assertEqual(self.git("diff", "--cached"), "")
         (self.latest().parent / "patches/SEC-001.patch").write_text("changed")
         self.assertIn("stale", self.cli("patches", "latest"))
         self.cli("patches", "latest", "--mark", "accepted", code=2)
+
+    def test_batch_sends_only_matching_evidence(self):
+        self.report.write_text(
+            json.dumps(
+                [
+                    {"path": "sample.py", "line": 3, "rule": rule}
+                    for rule in ("a", "b", "c")
+                ]
+            )
+        )
+        self.cli("review", REPORT, "--effort", "deep")
+        for r in self.state()["rows"][:2]:
+            (self.repo / (r["id"] + ".txt")).write_text("policy demo")
+        fake = self.repo / "codex"
+        fake.write_text("""#!/usr/bin/env python3
+import json,sys,uuid
+assert "policy demo" in sys.stdin.read()
+print(json.dumps({"type":"thread.started","thread_id":str(uuid.uuid4())}))
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps({"verdict":"verified","evidence":"example"})}}))
+print(json.dumps({"type":"turn.completed","usage":{"input_tokens":13,"output_tokens":4}}))
+""")
+        fake.chmod(0o700)
+        env = dict(os.environ, PATH=str(self.repo) + os.pathsep + os.environ["PATH"])
+        self.cli(
+            "batch",
+            "latest",
+            "--evidence-dir",
+            ".",
+            "--send",
+            "--budget",
+            "30000",
+            "--input-rate",
+            "1",
+            "--output-rate",
+            "3",
+            env=env,
+        )
+        state = self.state()
+        self.assertEqual(len(state["panels"]), 2)
+        self.assertEqual(state["coverage"]["decided"], 2)
+        self.assertEqual(state["rows"][2]["status"], "needs-review")
+        self.assertAlmostEqual(state["panels"][0]["estimated_usd"], 0.000075)
+
+    @unittest.skipIf(os.name == "nt", "POSIX advisory lock")
+    def test_concurrent_writer(self):
+        import fcntl
+
+        self.cli("review", REPORT)
+        with (self.latest().parent / "writer.lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.votes(code=2)
+            self.assertIn("needs-review", self.cli("show", "latest"))
+        self.votes()
+
+    def test_regression_history(self):
+        self.cli("review", REPORT, "--effort", "deep")
+        self.votes()
+        src = self.repo / "sample.py"
+        original = src.read_text()
+        src.write_text(original.replace("30", "7"))
+        patch = self.git("diff")
+        src.write_text(original)
+        for name in ("SEC-001.patch", "ALL_SECURITY_FIXES.patch"):
+            (self.repo / name).write_text(patch)
+        self.cli("patches", "latest", "--check", ".", "--ids", self.row()["id"])
+        cmd = (
+            "regress",
+            "latest",
+            "--",
+            sys.executable,
+            "-B",
+            "-m",
+            "unittest",
+            "test_policy",
+        )
+        self.cli(*cmd)
+        result = self.state()["patch"]["regressions"][-1]
+        self.assertEqual((result["before"], result["after"]), (1, 0))
+        self.assertEqual(src.read_text(), original)
+        self.assertEqual(self.git("diff"), "")
+        self.cli("export", "latest", "out")
+        self.assertIn(
+            "sebelum 1 · sesudah 0", (self.repo / "out/PATCH_INDEX.md").read_text()
+        )
+        self.assertIn(self.row()["id"], (self.repo / "out/SEC-001.md").read_text())
+        self.cli(
+            "regress",
+            "latest",
+            "--",
+            sys.executable,
+            "-c",
+            "raise SystemExit(2)",
+            code=2,
+        )
+        self.assertEqual(self.state()["patch"]["regressions"][-1]["after"], 2)
+        self.assertEqual(self.state()["patch"]["panel"], "needs-review")
+
+    def test_recheck_and_batch(self):
+        self.cli("review", REPORT, "--effort", "deep")
+        self.votes()
+        old = self.state()
+        self.assertEqual(self.row()["rigor"], 80)
+        self.assertEqual(self.row()["confidence"], "medium")
+        self.cli("gate", "latest", "--fail-on", "low", "--min-confidence", "high")
+        self.cli(
+            "gate", "latest", "--fail-on", "low", "--min-confidence", "medium", code=3
+        )
+        path = self.repo / "sample.py"
+        path.write_text("# moved\n" + path.read_text())
+        self.report.write_text(
+            self.report.read_text().replace('"line": 3', '"line": 4')
+        )
+        self.commit()
+        self.cli("review", REPORT, "--effort", "deep")
+        self.assertEqual(self.state()["reverification"]["baseline"], old["id"])
+        self.assertTrue(self.row()["recheck"]["pending"])
+        self.assertEqual(self.row()["status"], "needs-review")
+        self.assertNotIn("reviews", self.row())
+        cmd = ("batch", "latest", "--evidence-dir", ".", "--recheck")
+        self.cli(*cmd, code=2)
+        (self.repo / (self.row()["id"] + ".txt")).write_text("password=SECRET-CANARY")
+        preview = self.cli(*cmd)
+        self.assertNotIn("SECRET-CANARY", preview)
+        self.assertIn("Preview only", preview)
+        self.cli(*cmd, "--budget", "8", "--send", code=2)
+        self.assertNotIn("panels", self.state())
+        self.votes()
+        self.assertFalse(self.row()["recheck"]["pending"])
+
+    def test_consolidation_gate(self):
+        obj = {
+            "path": "sample.py",
+            "line": 3,
+            "rule": "a",
+            "root_cause": "demo-cause",
+            "severity": "critical",
+            "confidence": "low",
+        }
+        self.report.write_text(json.dumps([obj, dict(obj, rule="b")]))
+        self.commit()
+        self.cli("review", REPORT, REPORT, "--effort", "deep")
+        groups = self.state()["cause_groups"]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(len(next(iter(groups.values()))), 2)
+        self.assertEqual(self.row()["count"], 2)
+        self.assertEqual(
+            self.state()["coverage"],
+            {"located": 2, "total": 2, "reviewed": 0, "decided": 0},
+        )
+        self.assertNotIn("demo-cause", self.latest().read_text())
+        self.votes()
+        self.assertEqual(self.row()["assessed_severity"], "high")
+        self.assertEqual(self.row()["severity"], "critical")
+        self.cli("ci", "--fail-on", "high", code=3)
+        self.cli("ci", "--fail-on", "high", "--min-confidence", "medium")
+        del obj["confidence"]
+        self.report.write_text(json.dumps([obj]))
+        self.commit()
+        self.cli("ci", "--fail-on", "high", "--min-confidence", "high", code=3)
+
+    def test_context_discovery(self):
+        self.assertIn("POLICY.md", self.cli("discover"))
+        answers = "test\nretention\nservice\napp\nlog, db\n" + ("\n" * 6)
+        self.assertIn("STRIDE", self.cli("interview", data=answers))
+        self.assertEqual(json.loads(self.cli("context")), {})
+        self.cli("interview", "--save", data=answers)
+        self.cli("review", REPORT)
+        self.assertEqual(self.state()["context"]["components"]["app"], ["log", "db"])
+        self.assertIn("POLICY.md", self.state()["discovery"]["documents"])
+        self.assertTrue((self.latest().parents[1] / "THREAT_MODEL.md").exists())
+        self.cli(
+            "interview",
+            "--save",
+            data=answers.replace("retention", "token=SECRET-CANARY"),
+            code=2,
+        )
+        self.assertNotIn("SECRET-CANARY", self.cli("context"))
 
     def test_dashboard(self):
         out = self.cli("dashboard", data=f"n\n{REPORT}\ndeep\nb\nq\n")

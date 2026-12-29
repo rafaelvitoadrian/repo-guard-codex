@@ -1,0 +1,64 @@
+name: Repo Guard Azure review
+on:
+  workflow_dispatch:
+    inputs:
+      report:
+        description: Committed filename under reports/
+        required: true
+        type: string
+      finding:
+        description: Finding ID for a deep review at this commit
+        required: true
+        type: string
+      confirm:
+        description: Send redacted evidence from review-evidence/ID.txt for three paid reviews
+        type: boolean
+        default: false
+
+permissions: {}
+jobs:
+  azure-review:
+    if: github.ref == 'refs/heads/main' && inputs.confirm && vars.REPO_GUARD_AZURE == 'true'
+    runs-on: ubuntu-latest
+    environment: repo-guard-ai
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Import selected report
+        shell: bash
+        env:
+          REPORT: ${{ inputs.report }}
+          FINDING: ${{ inputs.finding }}
+        run: |
+          [[ "$REPORT" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(sarif|json)$ ]]
+          [[ "$FINDING" =~ ^[a-f0-9]{16}$ ]]
+          [[ ! -L reports && ! -L review-evidence ]]
+          python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py review --effort deep -- "reports/$REPORT"
+      - name: Exchange GitHub OIDC identity for Azure login
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Review one approved evidence file
+        shell: bash
+        env:
+          AZURE_OPENAI_RESOURCE: ${{ vars.AZURE_OPENAI_RESOURCE }}
+          DEPLOYMENT: ${{ vars.AZURE_OPENAI_DEPLOYMENT }}
+          FINDING: ${{ inputs.finding }}
+        run: |
+          cli=plugins/repo-guard/skills/review-repo/scripts/guard.py
+          python3 -IB "$cli" panel latest "$FINDING" --evidence "review-evidence/$FINDING.txt" \
+            --provider azure --model="$DEPLOYMENT" --budget 200000 --send > "$RUNNER_TEMP/panel.log"
+          python3 -IB "$cli" export latest "$RUNNER_TEMP/review"
+      - name: Save review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: azure-review
+          path: ${{ runner.temp }}/review
+          retention-days: 1

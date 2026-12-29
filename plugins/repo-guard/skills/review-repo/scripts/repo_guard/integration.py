@@ -13,17 +13,29 @@ from .metadata import redact
 LEVELS = ("off", "info", "low", "medium", "high", "critical")
 
 
-def gate(run, threshold):
+def gate(run, threshold, minimum="any", source=True):
+    levels = ["any", "low", "medium", "high"]
+    field = "source_confidence" if source else "confidence"
     blocked = [
         r["id"]
         for r in run["rows"]
         if threshold != "off"
+        and (source or r.get("status") != "unsupported")
+        and (
+            r.get(field, "unknown") == "unknown"
+            or levels.index(r[field]) >= levels.index(minimum)
+        )
         and (
             r["severity"] == "unknown"
             or LEVELS.index(r["severity"]) >= LEVELS.index(threshold)
         )
     ]
-    run["policy"] = {"threshold": threshold, "blocked": blocked}
+    run["policy"] = {
+        "threshold": threshold,
+        "minimum": minimum,
+        "field": field,
+        "blocked": blocked,
+    }
     return bool(blocked)
 
 
@@ -175,6 +187,8 @@ raise SystemExit(main())"""
             "--output=/out",
             "--fail-on",
             args.fail_on,
+            "--min-confidence",
+            args.min_confidence,
         ]
         if base:
             cmd += ["--base", base]
@@ -193,6 +207,7 @@ raise SystemExit(main())"""
             "findings.json",
             "findings.jsonl",
             "results.sarif",
+            ".gitignore",
         ):
             src = Path(tmp) / name
             if src.is_symlink() or not src.is_file():

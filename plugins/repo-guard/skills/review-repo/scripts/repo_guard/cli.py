@@ -7,13 +7,17 @@ import sys
 from pathlib import Path
 
 from . import runs
+from .broker import PROVIDERS
 from .ci import ci
 from .inputs import delta
-from .integration import LEVELS, isolate
+from .integration import LEVELS, gate, isolate
 from .metadata import architecture, context, redact
-from .panel import display, panel, watch
+from .panel import batch, display, panel, watch
 from .pull import review_pr
+from .regression import regress
 from .reports import counts, export, location, save, write
+from .terminal import fullscreen
+from .workspace import interview
 
 
 def history():
@@ -133,7 +137,8 @@ def dashboard():
                 if cmd == "a":
                     display(run)
                 if cmd == "r":
-                    runs.resume(key)
+                    with runs.writer(key):
+                        runs.resume(key)
                 if cmd == ">" and page + 10 < len(run["rows"]):
                     page += 10
                 if cmd == "<":
@@ -147,7 +152,8 @@ def dashboard():
                         if status == "v":
                             preview(run)
                         if status in CHOICES:
-                            runs.mark(key, status)
+                            with runs.writer(key):
+                                runs.mark(key, status)
         except ERRORS as exc:
             print("Error:", exc)
             input("Enter untuk kembali ")
@@ -161,7 +167,7 @@ ERRORS = (
     OSError,
     TypeError,
     AttributeError,
-    subprocess.CalledProcessError,
+    subprocess.SubprocessError,
     RecursionError,
 )
 
@@ -169,18 +175,64 @@ ERRORS = (
 def parser():
     p = argparse.ArgumentParser(
         prog="repo-guard",
-        description="Review supplied reports. Model calls require panel --send. GitHub access requires pr.",
+        description="Review supplied reports. Model calls require panel or batch with --send. GitHub access requires pr.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 3.0.0")
+    p.add_argument("--version", action="version", version="Repo Guard 4.0.0")
     subs = p.add_subparsers(dest="command")
-    team = subs.add_parser(
-        "panel", help="preview or run three independent Codex reviews"
-    )
+    team = subs.add_parser("panel", help="preview or run three independent reviews")
     team.add_argument("run")
     team.add_argument("target", help="finding ID or patch")
     team.add_argument("--evidence", required=True)
-    team.add_argument("--send", action="store_true")
-    team.add_argument("--timeout", type=int, default=180)
+    bulk = subs.add_parser(
+        "batch", help="review pending findings with supplied ID.txt evidence"
+    )
+    bulk.add_argument("run")
+    bulk.add_argument("--evidence-dir", required=True)
+    bulk.add_argument(
+        "--recheck", action="store_true", help="previously verified matches only"
+    )
+    for cmd in (team, bulk):
+        cmd.add_argument("--send", action="store_true")
+        cmd.add_argument("--provider", choices=PROVIDERS, default="codex")
+        cmd.add_argument("--model")
+        cmd.add_argument(
+            "--isolated",
+            action="store_true",
+            help="isolate API text workers using Linux bubblewrap",
+        )
+        cmd.add_argument("--timeout", type=int, default=180)
+        cmd.add_argument("--budget", type=int, help="run-level token admission budget")
+        cmd.add_argument(
+            "--max-output",
+            type=int,
+            default=1024,
+            help="per API response, estimate only for Codex",
+        )
+        cmd.add_argument(
+            "--input-rate", type=float, help="USD per million input tokens"
+        )
+        cmd.add_argument(
+            "--output-rate", type=float, help="USD per million output tokens"
+        )
+    reg = subs.add_parser(
+        "regress", help="execute trusted tests in disposable checkouts"
+    )
+    reg.add_argument("--timeout", type=int, default=300)
+    reg.add_argument("run")
+    reg.add_argument("argv", nargs=argparse.REMAINDER)
+    for name in ("interview", "discover"):
+        survey = subs.add_parser(name)
+        survey.add_argument("--ref", default="HEAD")
+        if name == "interview":
+            survey.add_argument(
+                "--save",
+                action="store_true",
+                help="persist model and replace current notes",
+            )
+    policy = subs.add_parser(
+        "gate", help="check local review confidence and source severity"
+    )
+    policy.add_argument("run")
     live = subs.add_parser("live", help="follow stages and review activity")
     live.add_argument("run", nargs="?", default="latest")
     live.add_argument("--once", action="store_true")
@@ -189,7 +241,9 @@ def parser():
     ctx.add_argument("--clear", action="store_true")
     view = subs.add_parser("map", help="generate expandable project map")
     view.add_argument("run", nargs="?", default="latest")
-    subs.add_parser("dashboard", help="interactive history and patch dashboard")
+    dash = subs.add_parser("dashboard", help="live terminal dashboard")
+    dash.add_argument("run", nargs="?", default="latest")
+    dash.add_argument("--menu", action="store_true", help="open classic review menu")
     subs.add_parser("history", help="list local runs")
     new = subs.add_parser("review", help="import existing SARIF/JSON reports")
     new.add_argument("reports", nargs="+")
@@ -216,8 +270,14 @@ def parser():
         action="store_true",
         help="Linux bubblewrap, fresh output directory required",
     )
+    for command in (pr, auto, policy):
+        command.add_argument(
+            "--min-confidence", choices=("any", "low", "medium", "high"), default="any"
+        )
+        command.add_argument(
+            "--fail-on", choices=LEVELS, default="high" if command is policy else "off"
+        )
     for command in (pr, auto):
-        command.add_argument("--fail-on", choices=LEVELS, default="off")
         command.add_argument("--reports-dir", default="reports")
         command.add_argument("--require-reports", action="store_true")
         command.add_argument(
@@ -260,87 +320,119 @@ def main():
     args = p.parse_args()
     cmd = args.command
     try:
-        if not cmd and not sys.stdin.isatty():
-            p.print_help()
-        elif cmd in (None, "dashboard"):
-            dashboard()
-        elif cmd == "panel":
-            return panel(args)
-        elif cmd == "live":
-            watch(args.run, args.once)
-        elif cmd == "context":
-            dest = runs.root() / "context.json"
-            if args.clear and args.set:
-                raise ValueError("Choose --set or --clear")
-            if args.clear:
-                dest.unlink(missing_ok=True)
-            elif args.set:
-                dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                save(dest, context(args.set))
-            print(json.dumps(context(dest) if dest.exists() else {}, indent=2))
-        elif cmd == "map":
-            run = runs.read(args.run)
-            target = runs.folder(run["id"]) / "map.html"
-            write(
-                target,
-                '<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Repo Guard</title><style>body{font:16px system-ui;max-width:960px;margin:4vw auto;padding:12px;color:#143749;background:#f3f8f8;overflow-wrap:anywhere}details{background:white;margin:6px;padding:12px;border-left:4px solid teal}summary{cursor:pointer}li{margin:6px}</style><main>REPO GUARD · '
-                + run["rev"][:12]
-                + architecture(run)
-                + "</main></html>",
-            )
-            print(target)
-        elif cmd == "pr":
-            return review_pr(args)
-        elif cmd == "ci":
-            return isolate(args) if args.isolated else ci(args)
-        elif cmd == "review":
-            show(
-                runs.start(
-                    args.reports, args.ref, args.base, args.effort, args.pause_after
-                )
-            )
-        elif cmd == "resume":
-            show(runs.resume(args.run))
-        elif cmd == "history":
-            history()
-        elif cmd == "show":
-            run = runs.read(args.run, False)
-            show(run)
-            for r in run["rows"]:
-                print(
-                    r["id"],
-                    r["status"],
-                    redact(r["rule"]),
-                    redact(location(r)),
-                    r.get("location_check", ""),
-                )
-        elif cmd == "compare":
-            changes(args.before, args.after)
-        elif cmd == "decide":
-            show(runs.decide(args.run, args.file))
-        elif cmd == "export":
-            run = runs.read(args.run)
-            target = Path(args.directory)
-            if runs.bundle_status(run) == "stale":
-                raise ValueError("Patch files changed")
-            target.mkdir(mode=0o700, parents=True, exist_ok=False)
-            export(target, runs.public(run))
-            print(target.resolve())
-        elif cmd == "patches":
-            if bool(args.ids) != bool(args.check):
-                p.error("--ids and --check must be used together")
-            if args.check:
-                run = runs.attach(args.run, args.check, args.ids)
-            elif args.mark:
-                run = runs.mark(args.run, args.mark)
-            else:
-                run = runs.read(args.run)
-            patches(run)
-            if args.show:
-                preview(run)
-        return 0
+        if cmd in ("panel", "batch", "regress", "decide", "resume", "patches"):
+            with runs.writer(args.run) as key:
+                args.run = key
+                return dispatch(p, args)
+        return dispatch(p, args)
     except (KeyboardInterrupt, EOFError):
         return 130
     except ERRORS as exc:
-        print("Repo Guard:", exc, file=sys.stderr)
+        print("Repo Guard:", redact(str(exc)), file=sys.stderr)
         return 2
+
+
+def dispatch(p, args):
+    cmd = args.command
+    if not cmd and not sys.stdin.isatty():
+        p.print_help()
+    elif cmd in (None, "dashboard"):
+        if (
+            sys.stdout.isatty()
+            and sys.stdin.isatty()
+            and not getattr(args, "menu", False)
+            and runs.entries()
+        ):
+            fullscreen(getattr(args, "run", "latest"))
+        else:
+            dashboard()
+    elif cmd == "gate":
+        run = runs.read(args.run)
+        from .quality import assess
+
+        assess(run)
+        blocked = gate(run, args.fail_on, args.min_confidence, source=False)
+        print(json.dumps(run["policy"]))
+        return 3 if blocked else 0
+    elif cmd == "regress":
+        return regress(args)
+    elif cmd == "batch":
+        return batch(args)
+    elif cmd in ("interview", "discover"):
+        interview(args)
+    elif cmd == "panel":
+        return panel(args)
+    elif cmd == "live":
+        watch(args.run, args.once)
+    elif cmd == "context":
+        dest = runs.root() / "context.json"
+        if args.clear and args.set:
+            raise ValueError("Choose --set or --clear")
+        if args.clear:
+            dest.unlink(missing_ok=True)
+        elif args.set:
+            dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            save(dest, context(args.set))
+        print(json.dumps(context(dest) if dest.exists() else {}, indent=2))
+    elif cmd == "map":
+        run = runs.read(args.run)
+        target = runs.folder(run["id"]) / "map.html"
+        write(
+            target,
+            '<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Repo Guard</title><style>body{font:16px system-ui;max-width:960px;margin:4vw auto;padding:12px;color:#143749;background:#f3f8f8;overflow-wrap:anywhere}details{background:white;margin:6px;padding:12px;border-left:4px solid teal}summary{cursor:pointer}li{margin:6px}</style><main>REPO GUARD · '
+            + run["rev"][:12]
+            + architecture(run)
+            + "</main></html>",
+        )
+        print(target)
+    elif cmd == "pr":
+        return review_pr(args)
+    elif cmd == "ci":
+        return isolate(args) if args.isolated else ci(args)
+    elif cmd == "review":
+        show(
+            runs.start(args.reports, args.ref, args.base, args.effort, args.pause_after)
+        )
+    elif cmd == "resume":
+        show(runs.resume(args.run))
+    elif cmd == "history":
+        history()
+    elif cmd == "show":
+        run = runs.read(args.run, False)
+        show(run)
+        for r in run["rows"]:
+            print(
+                r["id"],
+                r["status"],
+                redact(r["rule"]),
+                redact(location(r)),
+                r.get("location_check", ""),
+                r.get("rigor", "—"),
+                r.get("confidence", "—"),
+                r.get("assessed_severity", "—"),
+            )
+    elif cmd == "compare":
+        changes(args.before, args.after)
+    elif cmd == "decide":
+        show(runs.decide(args.run, args.file))
+    elif cmd == "export":
+        run = runs.read(args.run)
+        target = Path(args.directory)
+        if runs.bundle_status(run) == "stale":
+            raise ValueError("Patch files changed")
+        target.mkdir(mode=0o700, parents=True, exist_ok=False)
+        export(target, runs.public(run))
+        print(target.resolve())
+    elif cmd == "patches":
+        if bool(args.ids) != bool(args.check):
+            p.error("--ids and --check must be used together")
+        if args.check:
+            run = runs.attach(args.run, args.check, args.ids)
+        elif args.mark:
+            run = runs.mark(args.run, args.mark)
+        else:
+            run = runs.read(args.run)
+        patches(run)
+        if args.show:
+            preview(run)
+    return 0

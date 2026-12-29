@@ -12,11 +12,17 @@ from .metadata import redact, sarif
 
 
 def write(path, text):
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, delete=False
-    ) as tmp:
-        tmp.write(text)
-    os.replace(tmp.name, path)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as tmp:
+            temp_path = Path(tmp.name)
+            tmp.write(text)
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 def save(path, value):
@@ -55,9 +61,20 @@ def summary(run):
         )
     for name, n in sorted(Counter(r["location_check"] for r in run["rows"]).items()):
         parts.append(f"- {name} **{n}**")
+    if run.get("coverage"):
+        c = run["coverage"]
+        parts.append(
+            f"Cakupan {c['total']} entri · lokasi cocok {c['located']} · ≥2 reviewer {c['reviewed']} · sepakat {c['decided']} · kelompok penyebab {len(run.get('cause_groups', {}))}"
+        )
+    if run.get("reverification"):
+        check = run["reverification"]
+        pending = sum(bool(r.get("recheck", {}).get("pending")) for r in run["rows"])
+        parts.append(
+            f"Verifikasi ulang · {len(check['matched'])} cocok · {pending} menunggu · {len(check['absent'])} tidak muncul"
+        )
     if run.get("policy"):
         parts.append(
-            f"Policy {run['policy']['threshold']} · {len(run['policy']['blocked'])} entri melewati batas"
+            f"Policy {run['policy']['threshold']} / {run['policy'].get('minimum', 'any')} · {len(run['policy']['blocked'])} entri melewati batas"
         )
     if not run["inputs"]:
         parts += ["", "**Tidak ada laporan untuk diperiksa.**"]
@@ -81,6 +98,9 @@ def export(folder, run):
     ):
         raise ValueError("Refusing symlink in report destination")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ignore = folder / ".gitignore"
+    if not ignore.exists():
+        write(ignore, "*\n")
     fields = [
         "ID",
         "Aturan",
@@ -91,6 +111,10 @@ def export(folder, run):
         "Jumlah",
         "File berubah",
         "Deployment",
+        "Rigor",
+        "Keyakinan review",
+        "Prioritas",
+        "Penyebab",
     ]
     table = [
         [
@@ -103,11 +127,16 @@ def export(folder, run):
             r["count"],
             {True: "ya", False: "tidak", None: "—"}[r["changed"]],
             r.get("deployment", "unknown"),
+            r.get("rigor", "—"),
+            r.get("confidence", "—"),
+            r.get("assessed_severity", "—"),
+            r.get("root_cause") or "—",
         ]
         for r in run["rows"]
     ]
     patch = run.get("patch")
     if patch:
+        patch_notes(folder, run)
         ptext = f"Patch · {patch['state']} · {len(patch['files']) - 1} bagian · {patch['decision']}"
     else:
         ptext = "Belum ada paket patch"
@@ -131,6 +160,12 @@ def export(folder, run):
             evidence.append(
                 f"{vote['actor']} · {vote.get('verdict', '-')} · {vote.get('usage') or 'usage unavailable'}"
             )
+    if patch:
+        lines += ["", "[Indeks patch dan hasil regresi](PATCH_INDEX.md)"]
+    if run.get("cause_groups"):
+        lines += ["", "## Kelompok penyebab", ""] + [
+            f"- {k} · " + ", ".join(ids) for k, ids in run["cause_groups"].items()
+        ]
     if evidence:
         lines += ["", "## Catatan verifikasi", ""] + ["- " + md(x) for x in evidence]
     save(folder / "results.sarif", sarif(run))
@@ -169,3 +204,49 @@ td,th{{padding:12px;border-bottom:1px solid #e5ecee;min-width:80px}}th{{backgrou
 <code>{run["rev"]} · {run["id"]}</code><section>{cards}</section><p>{extra}</p>
 <h2>{ptext}</h2><article><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table></article>{notes}</main></html>""",
     )
+
+
+def patch_notes(folder, run):
+    patch = run["patch"]
+    rows = {r["id"]: r for r in run["rows"]}
+    names = sorted(n for n in patch["files"] if n.startswith("SEC-"))
+    lines = [
+        "# Indeks patch",
+        "",
+        f"Revisi `{run['rev']}` · panel {patch.get('panel', 'pending')} · keputusan {patch['decision']}",
+        "",
+        "Gunakan paket gabungan atau ikuti urutan bagian di bawah. Simpan diff asli secara privat.",
+        "",
+        f"ALL_SECURITY_FIXES.patch · `{patch['files']['ALL_SECURITY_FIXES.patch']}`",
+        "",
+    ]
+    for i, (name, fid) in enumerate(zip(names, patch["order"]), 1):
+        row = rows[fid]
+        note = name.replace(".patch", ".md")
+        lines.append(f"{i}. [{name}]({note}) · {fid}")
+        detail = [
+            f"# {name}",
+            "",
+            f"Bagian {i} · {fid} · {md(row['rule'])} · {md(location(row))}",
+            "",
+            f"SHA-256 `{patch['files'][name]}`",
+            "",
+            f"Status {row['status']} · keyakinan {row.get('confidence', '—')}",
+            "",
+        ]
+        detail.extend("- " + md(v["evidence"]) for v in row.get("reviews", []))
+        detail += [
+            "",
+            "Untuk membatalkan, gunakan git apply -R pada salinan kerja dalam urutan terbalik.",
+            "",
+            "[Status paket dan hasil tes](PATCH_INDEX.md)",
+        ]
+        write(folder / note, "\n".join(detail) + "\n")
+    lines += ["", "## Tes paket", ""]
+    for t in patch.get("regressions", []):
+        lines.append(
+            f"- {t['command'][:12]} · sebelum {t['before']} · sesudah {t['after']} · {t.get('elapsed_seconds', 0)} s"
+        )
+    if not patch.get("regressions"):
+        lines.append("Belum dijalankan")
+    write(folder / "PATCH_INDEX.md", "\n".join(lines) + "\n")

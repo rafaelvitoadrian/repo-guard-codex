@@ -5,12 +5,14 @@ import os
 import re
 import secrets
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .inputs import MAX_ROWS, clean, commit, digest, git, inspect, local, merge, parse
 from .metadata import deployment, fingerprints, redact
 from .patches import check
+from .quality import assess, binding, discover, recheck
 from .reports import export, save
 
 
@@ -37,8 +39,36 @@ def folder(key):
     return root() / key
 
 
+@contextmanager
+def writer(key):
+    """Pin latest and prevent a second writer from clobbering panel results."""
+    directory = folder(key)
+    with (directory / "writer.lock").open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError(
+                "Another writer is active. Use live or dashboard."
+            ) from exc
+        yield directory.name
+
+
 def read(key, complete=True):
     run = json.loads((folder(key) / "state.json").read_text(encoding="utf-8"))
+    if run.get("patch", {}).get("decision") == "accepted":
+        try:
+            require_approval(run)
+        except ValueError:
+            # A v3 decision lacks a vote binding. Never silently grandfather it.
+            run["patch"].update(decision="pending", panel="needs-review")
     if complete and run["stage"] != "complete":
         raise ValueError("Run is incomplete. Resume first.")
     return run
@@ -47,6 +77,7 @@ def read(key, complete=True):
 def checkpoint(run):
     path = folder(run["id"])
     if run["stage"] == "complete":
+        assess(run)
         export(path / "report", public(run))
     save(path / "state.json", run)
 
@@ -79,15 +110,18 @@ def start(paths, ref, base, effort, pause=None):
         "processed": 0,
         "rows": [],
     }
+    if effort != "quick":
+        run["discovery"] = discover(run["rev"])
     ctx = root() / "context.json"
     if ctx.is_file():
         from .metadata import context
 
         run["context"] = context(ctx)
     folder(key).mkdir(mode=0o700, parents=True)
-    checkpoint(run)
-    print("Run", key, flush=True)
-    return resume(key, pause)
+    with writer(key):
+        checkpoint(run)
+        print("Run", key, flush=True)
+        return resume(key, pause)
 
 
 def resume(key, pause=None):
@@ -117,6 +151,19 @@ def resume(key, pause=None):
             return run
     if run["stage"] == "locations":
         inspect(run["rows"], run["rev"], run["effort"], run["base"])
+        for item in entries():
+            if item.parent.name >= run["id"]:
+                continue
+            prior = json.loads(item.read_text(encoding="utf-8"))
+            if (
+                prior["stage"] == "complete"
+                and prior["base"] == run["base"]
+                and prior["effort"] == run["effort"]
+                and {i["path"] for i in prior["inputs"]}
+                == {i["path"] for i in run["inputs"]}
+            ):
+                recheck(run, prior)
+                break
         run["stage"] = "export"
         checkpoint(run)
         if pause == "locations":
@@ -241,8 +288,32 @@ def mark(key, choice):
     run = read(key)
     if bundle_status(run) in {"none", "stale"}:
         raise ValueError("No valid patch set")
-    if choice == "accepted" and run["patch"].get("panel", "approve") != "approve":
-        raise ValueError("Patch panel did not approve")
+    if choice == "accepted":
+        require_approval(run)
     run["patch"]["decision"] = choice
     checkpoint(run)
     return run
+
+
+def require_approval(run):
+    from .panel import ROLES, vote_result
+
+    p = run["patch"]
+    last = next(
+        (v for v in reversed(run.get("panels", [])) if v["kind"] == "patch"), {}
+    )
+    votes = last.get("votes", [])
+    if (
+        p.get("panel") != "approve"
+        or last.get("result") != "approve"
+        or last.get("binding") != binding(run)
+        or [v["actor"] for v in votes] != ROLES["patch"]
+        or vote_result("patch", votes) != "approve"
+    ):
+        raise ValueError("Three independent approvals required for this exact bundle")
+    latest = {
+        t["command"]: t["after"] if type(t["before"]) is int else None
+        for t in p.get("regressions", [])
+    }
+    if any(status != 0 for status in latest.values()):
+        raise ValueError("Regression tests did not pass")

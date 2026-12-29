@@ -17,6 +17,7 @@ from .inputs import (
 )
 from .integration import comments, gate
 from .metadata import fingerprints
+from .quality import assess
 from .reports import export, save, summary
 
 
@@ -57,7 +58,10 @@ def ci(args):
         prior = snapshot(base, prefix, args.effort)
         run["delta"] = delta(prior["rows"], run["rows"])
         run["base_inputs"] = len(prior["inputs"])
-    blocked = gate(run, getattr(args, "fail_on", "off"))
+    assess(run)
+    blocked = gate(
+        run, getattr(args, "fail_on", "off"), getattr(args, "min_confidence", "any")
+    )
     text = summary(run)
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

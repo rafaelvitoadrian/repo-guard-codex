@@ -37,6 +37,7 @@ jobs:
           base: ${{ github.event.pull_request.base.sha || '' }}
           reports-dir: reports
           effort: deep
+          min-confidence: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
           fail-on: ${{ vars.REPO_GUARD_FAIL_ON || 'high' }}
           require-reports: ${{ vars.REPO_GUARD_REQUIRE_REPORTS || 'false' }}
       - name: Save report
@@ -69,3 +70,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py pr "$PR_NUMBER" --publish --output "$RUNNER_TEMP"
+
+  code-scanning:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.REPO_GUARD_SARIF == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare SARIF from the trusted revision
+        id: sarif
+        shell: bash
+        run: |
+          python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py ci --output "$RUNNER_TEMP/guard"
+          python3 -I -c 'import json,sys; print("ready="+str(bool(json.load(open(sys.argv[1]))["inputs"])).lower())' "$RUNNER_TEMP/guard/report.json" >> "$GITHUB_OUTPUT"
+      - name: Publish to GitHub Code Scanning
+        if: steps.sarif.outputs.ready == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: ${{ runner.temp }}/guard/results.sarif
+          category: repo-guard

@@ -34,7 +34,7 @@ dan minta agen ketiga meninjau diff dan menjalankan tes sebelum dan sesudah.
 Jangan ubah file asli atau commit hasil. Tampilkan ID run yang dipakai.
 ```
 
-## Hasil yang diamati pada uji pengembangan
+## Hasil uji pengembangan terdahulu
 
 Tiga agen terpisah digunakan untuk menguji tahapan ini. Koordinator memasukkan dua keputusan agen ke CLI, membuat patch satu baris, dan memeriksa hasil reviewer ketiga. Ini menguji koordinasi dan pertukaran data pada satu kasus, bukan pengukuran akurasi pada aplikasi nyata.
 
@@ -44,6 +44,8 @@ Tiga agen terpisah digunakan untuk menguji tahapan ini. Koordinator memasukkan d
 | Verifikasi independen | Menemukan ketidaksesuaian yang sama dan memeriksa ekspektasi di test_policy.py baris 7 |
 | Review patch | Reviewer ketiga menjalankan tes dalam salinan sementara. Tes gagal pada 30 dan lulus pada 7 |
 | Validasi | Seri dan gabungan menghasilkan pohon Git yang sama dan bisa dibalik |
-| Dashboard | Keputusan paket dapat dicatat tanpa menerapkan patch ke kode sumber |
+| Dashboard | Paket tetap terpisah dari checkout asli |
 
 Untuk mengulangi, cocokkan ID dari sesi dengan `repo-guard history`, lalu jalankan `repo-guard show ID`, `repo-guard patches ID`, dan `git diff --exit-code`. Jangan menganggap verifikasi independen berhasil jika host tidak tersedia untuk tiga agen berbeda.
+
+Pada v4, uji tiga agen dalam sesi ini belum mencukupi untuk menerima paket. Perintah `patches --mark accepted` memerlukan panel patch tersendiri dengan tiga suara setuju untuk revisi, file, dan riwayat tes yang sama. Lihat [prosedur v4](../README.md#tes-regresi-dan-persetujuan-patch).

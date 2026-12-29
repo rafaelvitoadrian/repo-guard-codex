@@ -1,0 +1,203 @@
+"""Credentialed HTTPS transport. No tools, redirects or user-selected hosts."""
+
+import http.client
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .inputs import digest
+
+PROVIDERS = ("codex", "openai", "anthropic", "azure")
+
+
+def configure(args):
+    if (args.provider != "codex" or args.model is not None) and not re.fullmatch(
+        r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}", args.model or ""
+    ):
+        raise ValueError("Specify --model (deployment name for Azure)")
+    if args.provider == "codex" and args.isolated:
+        raise ValueError("AI isolation requires an API provider and Linux bubblewrap")
+    if args.isolated and not shutil.which("bwrap"):
+        raise ValueError("bubblewrap unavailable. No fallback")
+    if (
+        not 128 <= args.max_output <= 8192
+        or args.budget is not None
+        and args.budget <= 0
+    ):
+        raise ValueError("Use 128..8192 output tokens and a positive budget")
+    rates = (args.input_rate, args.output_rate)
+    if any(x is not None for x in rates) and not all(
+        x is not None and math.isfinite(x) and 0 <= x <= 1e6 for x in rates
+    ):
+        raise ValueError("Supply both rates in USD per million tokens")
+
+
+def token_count(vote):
+    u = vote.get("usage") or {}
+    if "input_tokens" not in u or "output_tokens" not in u:
+        return None
+    return u["input_tokens"] + u["output_tokens"]
+
+
+def reserve(args, run, data):
+    # Admission estimate only. Codex has its own session overhead and output policy.
+    estimate = 3 * (len(json.dumps(data).encode()) + 1024 + args.max_output)
+    usage = [token_count(v) for p in run.get("panels", []) for v in p["votes"]]
+    if args.budget is not None and (
+        None in usage or sum(usage) + estimate > args.budget
+    ):
+        raise ValueError("Budget insufficient or earlier usage unavailable")
+    return estimate
+
+
+def account(panel):
+    if panel.get("rates") and all(token_count(v) is not None for v in panel["votes"]):
+        a, b = panel["rates"]
+        panel["estimated_usd"] = round(
+            sum(
+                a * v["usage"]["input_tokens"] + b * v["usage"]["output_tokens"]
+                for v in panel["votes"]
+            )
+            / 1_000_000,
+            8,
+        )
+
+
+def exchange(provider, model, body, timeout):
+    headers = {"Content-Type": "application/json"}
+    if provider == "anthropic":
+        host = "api.anthropic.com"
+        endpoint = "/v1/messages"
+        headers.update(
+            {
+                "x-api-key": os.environ["ANTHROPIC_API_KEY"],
+                "anthropic-version": "2023-06-01",
+            }
+        )
+    elif provider == "openai":
+        host = "api.openai.com"
+        endpoint = "/v1/chat/completions"
+        headers["Authorization"] = "Bearer " + os.environ["OPENAI_API_KEY"]
+    else:
+        resource = os.environ["AZURE_OPENAI_RESOURCE"]
+        if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9-]{1,62}", resource):
+            raise ValueError("Invalid Azure resource")
+        host = resource + ".openai.azure.com"
+        endpoint = (
+            "/openai/deployments/" + model + "/chat/completions?api-version=2024-10-21"
+        )
+        token = (
+            subprocess.check_output(
+                [
+                    "az",
+                    "account",
+                    "get-access-token",
+                    "--resource",
+                    "https://cognitiveservices.azure.com",
+                    "--query",
+                    "accessToken",
+                    "-o",
+                    "tsv",
+                ],
+                timeout=30,
+                stderr=subprocess.DEVNULL,
+            )
+            .decode()
+            .strip()
+        )
+        if not token:
+            raise ValueError("Missing Azure identity")
+        headers["Authorization"] = "Bearer " + token
+    conn = http.client.HTTPSConnection(host, timeout=timeout)
+    try:
+        conn.request("POST", endpoint, json.dumps(body), headers)
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("Provider request failed")
+        raw = response.read(1_048_577)
+        if len(raw) > 1_048_576:
+            raise ValueError("Response too large")
+        return raw.decode()
+    finally:
+        conn.close()
+
+
+def transform(operation, payload, isolated):
+    from .text_worker import process
+
+    if not isolated:
+        return process(operation, payload)
+    cmd = [
+        "bwrap",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--cap-drop",
+        "ALL",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--symlink",
+        "usr/bin",
+        "/bin",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib64",
+        "/lib64",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--chdir",
+        "/tmp",
+        "--ro-bind",
+        str(Path(__file__).with_name("text_worker.py").resolve()),
+        "/worker.py",
+        "/usr/bin/python3",
+        "-ISB",
+        "/worker.py",
+        operation,
+    ]
+    out = subprocess.check_output(
+        cmd,
+        input=json.dumps(payload).encode(),
+        env={"PATH": "/usr/bin:/bin"},
+        timeout=15,
+        stderr=subprocess.DEVNULL,
+    )
+    return json.loads(out)
+
+
+def api_vote(args, role, prompt, options, notify):
+    spec = {
+        "model": args.model,
+        "provider": args.provider,
+        "options": options,
+        "limit": args.max_output,
+    }
+    notify("preparing")
+    body = transform("request", dict(spec, prompt=prompt), args.isolated)
+    notify("reviewing")
+    raw = exchange(args.provider, args.model, body, args.timeout)
+    notify("validating")
+    v = transform("response", dict(spec, raw=raw), args.isolated)
+    from .inputs import clean
+    from .metadata import redact
+
+    if v["verdict"] not in options:
+        raise ValueError("Unknown verdict")
+    return {
+        "actor": role,
+        "state": "done",
+        "session": digest(clean(v["id"]).encode())[:16],
+        "usage": v["usage"],
+        "evidence": redact(clean(v["evidence"], 1024)),
+        "verdict": v["verdict"],
+    }

@@ -160,6 +160,17 @@ def sarif(run):
                 "status": row["status"],
                 "deployment": row.get("deployment", "unknown"),
                 "severity": row["severity"],
+                **{
+                    key: row[key]
+                    for key in (
+                        "root_cause",
+                        "source_confidence",
+                        "rigor",
+                        "confidence",
+                        "assessed_severity",
+                    )
+                    if row.get(key) is not None
+                },
             },
         }
         if row["path"]:
@@ -173,7 +184,7 @@ def sarif(run):
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [
             {
-                "tool": {"driver": {"name": "Repo Guard", "version": "3.0.0"}},
+                "tool": {"driver": {"name": "Repo Guard", "version": "4.0.0"}},
                 "results": results,
             }
         ],

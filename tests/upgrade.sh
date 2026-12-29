@@ -29,7 +29,7 @@ old=$(find .git/repo-guard -name state.json -print -quit)
 before=$(git hash-object "$old")
 mv "$tmp/src" "$tmp/seven"
 mv "$tmp/candidate" "$tmp/src"
-install_check 8.0.0-rc.1
+install_check 8.0.0-rc.2
 "$tmp/bin/repo-guard" show latest | grep -F 'DEMO-RETENTION'
 "$tmp/bin/repo-guard" triage reports
 mv "$tmp/src" "$tmp/candidate"

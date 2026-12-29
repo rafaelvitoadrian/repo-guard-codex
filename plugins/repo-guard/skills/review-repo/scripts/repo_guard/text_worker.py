@@ -60,6 +60,7 @@ def process(operation, spec):
         raise ValueError("Invalid vote")
     return {
         "id": doc["id"],
+        "reported_model": doc.get("model"),
         "severity": vote.get("severity", "unknown"),
         "verdict": vote["verdict"],
         "evidence": vote["evidence"],

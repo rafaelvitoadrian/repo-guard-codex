@@ -151,7 +151,7 @@ def extra_reports(folder, run, write, save, md):
         notes.append(md(patch["reason"]))
     write(folder / "PATCH_STATUS.md", "\n".join(notes) + "\n")
     receipt = {
-        "version": "8.0.0-rc.1",
+        "version": "8.0.0-rc.2",
         "run": run["id"],
         "revision": run["rev"],
         "base": run.get("base"),

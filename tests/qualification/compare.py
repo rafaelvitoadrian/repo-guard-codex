@@ -8,19 +8,26 @@ from pathlib import Path
 
 
 def observations(doc):
-    if not re.fullmatch(r"[a-f0-9]{40,64}", doc["revision"]) or not re.fullmatch(
-        r"[a-f0-9]{64}", doc["input_sha256"]
-    ):
+    if not re.fullmatch(
+        r"(?:[a-f0-9]{40}|[a-f0-9]{64})", doc["revision"]
+    ) or not re.fullmatch(r"[a-f0-9]{64}", doc["input_sha256"]):
         raise ValueError("Missing exact revision or report digest")
     if (
-        not doc["version"]
-        or not doc["provider"]
-        or not doc["model"]
+        any(
+            not isinstance(doc.get(k), str) or not doc[k].strip()
+            for k in ("version", "provider", "model")
+        )
         or not doc["cases"]
     ):
         raise ValueError("Missing model or cases")
     if doc["mode"] not in ("simulated", "live"):
         raise ValueError("Specify simulated or live")
+    if doc.get("failed_sessions", 0):
+        raise ValueError("Incomplete provider sessions are not comparison evidence")
+    if doc["mode"] == "live" and (
+        set(doc["revision"]) == {"0"} or set(doc["input_sha256"]) == {"0"}
+    ):
+        raise ValueError("Live observations must not contain template hashes")
     cases = {}
     for entry in doc["cases"]:
         key = entry["id"]

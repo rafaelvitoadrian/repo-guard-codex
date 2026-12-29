@@ -1,6 +1,6 @@
 # Repo Guard untuk Codex
 
-**Kandidat 8.0.0-rc.1** · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
+**Kandidat 8.0.0-rc.2** · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
 
 Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa laporan keamanan yang sudah tersedia, dan meninjau patch tanpa mengubah kode asli. Implementasi ini independen dan tidak terhubung dengan Claude Security. Repo Guard tidak berburu kerentanan baru secara otomatis.
 
@@ -9,6 +9,23 @@ Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa lapora
 - **GitHub Action** membandingkan laporan yang masuk ke Git, memberi ringkasan di halaman run, dan menyediakan artefak bila runner tersedia.
 
 [Alur v8](#alur-v8) · [38 sasaran dan batas v7](docs/V7.md) · [Prompt lengkap](#dari-laporan-sampai-patch) · [Integrasi cloud](#provider-tambahan-dan-oidc) · [Provider dan biaya](#provider-biaya-dan-isolasi) · [Persetujuan patch](#tes-regresi-dan-persetujuan-patch) · [Integrasi](#gate-code-scanning-dan-oidc)
+
+### Mencoba kandidat v8
+
+Setelah [memasang CLI](docs/V8.md#instalasi-dan-migrasi-46-47), coba perintah ini di root proyek.
+
+```bash
+repo-guard start "Jalankan Repo Guard"
+repo-guard start 5
+repo-guard providers --check codex
+repo-guard usage
+```
+
+- **Menu awal** menampilkan enam mode, kondisi Git dan laporan yang tersedia. Nomor 5 memilih triase. Menu tidak mengirim data atau memulai sesi model.
+- **Provider** menampilkan persyaratan lokal. `usage` memisahkan model yang diminta dari model yang dilaporkan layanan, durasi dan estimasi biaya. Login lokal belum membuktikan akses model atau biaya aktual.
+- **Review PR** merangkum alasan gate, temuan baru dan lama, komentar yang tidak muat, status patch dan cakupan tes bila tersedia. Untuk run CI sintetis, pratinjau dengan `repo-guard review-pr ID_RUN 42 --synthetic`. Ganti nomor PR dan ID run. Label sintetis tidak mencegah pengiriman jika kamu menambahkan `--publish`.
+
+[Panduan validasi v8](docs/VALIDASI-V8.md) mencakup tes model nyata, perbandingan dengan Claude Security pada SARIF yang sama dan bukti untuk keputusan rilis.
 
 ## 1. Install di Codex
 

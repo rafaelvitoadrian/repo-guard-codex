@@ -101,29 +101,27 @@ def suggest_pr(args):
             withheld.append(f"{fid} · {exc} · inspect the approved bundle privately")
     import json
 
-    print(json.dumps({"suggestions": planned, "fallback": withheld}, indent=2))
-    if args.publish:
-        summary = (
-            "Repo Guard · "
-            + str(len(planned))
-            + " inline suggestions. Review the fixes before applying."
-        )
-        if withheld:
-            import os
+    from . import feedback
 
-            summary += "\n\n" + "\n".join(withheld)
-            slug = os.getenv("GITHUB_REPOSITORY", "")
-            run_id = os.getenv("GITHUB_RUN_ID", "")
-            if (
-                os.getenv("GITHUB_ACTIONS") == "true"
-                and re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", slug)
-                and re.fullmatch(r"[0-9]{1,24}", run_id)
-            ):
-                summary += f"\n\nCheck [workflow artifacts](https://github.com/{slug}/actions/runs/{run_id}) for PATCH_INDEX.md once the approved upload finishes."
-            else:
-                summary += (
-                    "\n\nRefer to PATCH_INDEX.md locally. No attachment uploaded."
-                )
+    if args.synthetic:
+        feedback.label(planned)
+    summary = (
+        "Repo Guard · "
+        + str(len(planned))
+        + " inline suggestions. Review the fixes before applying."
+    )
+    if args.synthetic:
+        summary = feedback.SYNTHETIC + "\n\n" + summary
+    summary += "\n\n" + feedback.test_summary(run["patch"])
+    if withheld:
+        summary += "\n\n" + "\n".join(withheld)
+    summary += "\n\n" + feedback.destination()
+    print(
+        json.dumps(
+            {"suggestions": planned, "fallback": withheld, "summary": summary}, indent=2
+        )
+    )
+    if args.publish:
         publish_comments(run, args.number, planned, summary, "fixes")
 
 

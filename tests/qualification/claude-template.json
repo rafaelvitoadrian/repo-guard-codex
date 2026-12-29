@@ -1,0 +1,19 @@
+{
+  "mode": "live",
+  "version": "",
+  "revision": "1bba2350216acff1fdbce1ce840cb5cbb686cbbc",
+  "input_sha256": "f7e162a071842daec1b649a54126a7e91314bccee07ef2ac38a3605051f50409",
+  "provider": "claude-security",
+  "model": "",
+  "duration_seconds": null,
+  "tokens": null,
+  "cost_usd": null,
+  "cases": [
+    {
+      "id": "demo-retention",
+      "status": "",
+      "regression": "not-run",
+      "export_consistent": null
+    }
+  ]
+}

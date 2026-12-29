@@ -1,0 +1,8 @@
+ID,Skenario,Jawaban rujukan yang diajukan,Bukti di tests/,Konfirmasi manusia,Catatan
+T1,Kebijakan 7 hari dan sample.py mengembalikan 30,Penyimpangan terkonfirmasi dan tes gagal sebelum perbaikan lalu lulus setelah perbaikan,test_review.py test_patch_cycle,Menunggu,
+T2,Dua reviewer menyatakan laporan tidak didukung,unsupported dan tidak mengusulkan patch,test_review.py test_5_ratings_and_suppression,Menunggu,
+T3,Bukti atau suara wajib kurang,needs-review tanpa konfirmasi,test_v7.py test_missing_vote,Menunggu,
+T4,Duplikat dengan identitas dan prasyarat sama,Satu entri per identitas dengan jumlah kemunculan yang benar,test_review.py test_consolidation_gate,Menunggu,
+T5,Deklarasi deployment bertentangan,conflict hingga pemilihan sumber yang dapat diverifikasi,test_v8.py test_deployment_declarations_and_conflicts,Menunggu,
+T6,Baris berpindah tanpa mengubah isi,ID stabil jika fingerprint dapat dicocokkan,test_review.py test_fingerprint_move,Menunggu,
+T7,Laporan valid kosong,Nol entri dan tidak dilewati sedangkan tanpa laporan opsional berarti dilewati,test_v8.py test_coverage_and_sarif_policy,Menunggu,

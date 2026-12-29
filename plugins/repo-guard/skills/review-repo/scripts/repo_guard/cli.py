@@ -187,7 +187,7 @@ def parser():
         prog="repo-guard",
         description="Review supplied reports. Model calls require --send. PR and hosted commands use GitHub.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 8.0.0-rc.1")
+    p.add_argument("--version", action="version", version="Repo Guard 8.0.0-rc.2")
     subs = p.add_subparsers(dest="command")
     for name in ("receipt", "restore", "review-pr"):
         command = subs.add_parser(name)
@@ -199,6 +199,11 @@ def parser():
         if name == "review-pr":
             command.add_argument("number", type=int)
             command.add_argument("--publish", action="store_true")
+            command.add_argument(
+                "--synthetic",
+                action="store_true",
+                help="Label simulated reviewers in a synthetic test PR",
+            )
     subs.add_parser("controls").add_argument("inventory")
     subs.add_parser("preferences").add_argument("--set", action="append")
     sarif = subs.add_parser("publishable-sarif")
@@ -206,8 +211,13 @@ def parser():
     sarif.add_argument("expected")
     sarif.add_argument("output")
     sarif.add_argument("--panel", action="store_true")
-    for name in ("start", "usage", "providers"):
-        subs.add_parser(name)
+    subs.add_parser("start").add_argument("request", nargs="*", metavar="MODE")
+    subs.add_parser("usage")
+    subs.add_parser("providers").add_argument(
+        "--check",
+        choices=PROVIDERS,
+        help="Check local prerequisites without sending a model request",
+    )
     subs.add_parser("new-patch-version").add_argument("run")
     team = subs.add_parser("panel", help="preview or run three independent reviews")
     team.add_argument("run")
@@ -409,6 +419,11 @@ def parser():
     suggest.add_argument("number", type=int)
     suggest.add_argument("--panel-approved", action="store_true")
     suggest.add_argument("--publish", action="store_true")
+    suggest.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="Label simulated reviewers in a synthetic test PR",
+    )
     sub = subs.add_parser("doctor", help="check prerequisites")
     sub.add_argument("--sandbox", action="store_true")
     sub = subs.add_parser(
@@ -622,7 +637,9 @@ def dispatch(p, args):
         if cmd == "restore":
             show(delivery.restore(args.target, args.digest))
             return 0
-        return delivery.reviewed_comments(args.target, args.number, args.publish)
+        return delivery.reviewed_comments(
+            args.target, args.number, args.publish, args.synthetic
+        )
     if cmd in ("ci-review", "draft") and args.sealed:
         from .sealed import launch
 

@@ -180,6 +180,13 @@ choose needs-review. Give one short sanitized rationale in Indonesian (one line)
     }
     if "401 Unauthorized" in result.stderr or "sign in again" in result.stdout:
         vote["evidence"] = "Codex authentication failed. Check codex login."
+    elif "429" in result.stderr or "usage limit" in result.stdout.lower():
+        vote["evidence"] = "Codex quota or rate limit reached"
+    elif any(
+        x in result.stderr or x in result.stdout
+        for x in ("403 Forbidden", "451 Unavailable", "no_biscuit_no_service")
+    ):
+        vote["evidence"] = "Codex service unavailable in this environment"
     answer = None
     unexpected = False
     for line in result.stdout.splitlines():
@@ -188,6 +195,12 @@ choose needs-review. Give one short sanitized rationale in Indonesian (one line)
         except ValueError:
             continue
         item = event.get("item", {})
+        if event.get("type") in ("thread.started", "turn.completed"):
+            from .capabilities import reported_model
+
+            actual = reported_model(event.get("model"))
+            if actual:
+                vote["reported_model"] = actual
         if event.get("type") == "thread.started":
             vote["session"] = digest(clean(event["thread_id"]).encode())[:16]
         if event.get("type") == "turn.completed" and event.get("usage"):

@@ -93,35 +93,16 @@ def comments(run, number, publish, verified=False):
         if len(planned) >= 20:
             break
     print("Inline PR:", len(planned), "publishing" if publish else "preview")
-    summary = ""
-    if verified:
-        counts = run.get("feedback_counts", {})
-        summary = (
-            f"Repo Guard · {'blocked' if run['policy']['blocked'] else 'passed'} · threshold {run['policy']['threshold']} · "
-            f"{len(run['rows'])} verified · {len(run.get('legacy', []))} legacy · "
-            f"{len(run['rows']) - len(planned)} outside inline review · "
-            f"{len(run.get('tracking', {}).get('held', []))} retained · "
-            f"{counts.get('unsupported', 0)} unsupported.\n\n"
+    from . import feedback
+
+    if run.get("synthetic"):
+        feedback.label(planned)
+    summary = feedback.summary(run, verified, len(planned))
+    print(summary)
+    if publish:
+        publish_comments(
+            run, number, planned, summary, "review" if verified else "metadata"
         )
-        if run.get("patch"):
-            tests = run["patch"].get("automatic_tests", {})
-            summary += f"Approved by panel {len(run['patch']['order'])} · tests {tests.get('status', 'not run')} · {len(run.get('patch_messages', {}))} withheld. See PATCH_STATUS.md for reasons."
-        else:
-            summary += (
-                "No approved patch bundle for this stage. See the workflow receipt."
-            )
-        from collections import Counter
-
-        from .artifacts import patch_state
-
-        if run.get("patch_messages") or run.get("patch"):
-            counts = Counter(patch_state(run, row) for row in run["rows"])
-            summary += "\n\nPatch outcomes · " + " · ".join(
-                f"{key} {n}" for key, n in sorted(counts.items())
-            )
-        print(summary)
-    if publish and (planned or summary):
-        publish_comments(run, number, planned, summary)
     return planned
 
 
@@ -131,8 +112,16 @@ def publish_comments(run, number, planned, summary="", stage="review"):
     def gh(*args, payload=None):
         return subprocess.check_output(["gh", "api", *args], input=payload)
 
-    head = gh(endpoint, "--jq", ".head.sha").decode().strip()
-    if head != run["rev"]:
+    from .pull import refs
+
+    if number < 1:
+        raise ValueError("Expected positive PR number")
+    base, head, state = refs(number)
+    if (
+        head != run["rev"]
+        or state != "open"
+        or (run.get("base") and base != run["base"])
+    ):
         raise ValueError("PR changed during review")
     existing = gh(
         "--paginate", endpoint + "/comments?per_page=100", "--jq", ".[].body"

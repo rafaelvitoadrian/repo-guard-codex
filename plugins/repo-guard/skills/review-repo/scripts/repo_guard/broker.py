@@ -236,6 +236,7 @@ def api_vote(args, role, prompt, options, notify):
     raw = exchange(args.provider, args.model, body, args.timeout)
     notify("validating")
     v = transform("response", dict(spec, raw=raw), args.isolated)
+    from .capabilities import reported_model
     from .inputs import clean
     from .metadata import redact
 
@@ -246,6 +247,7 @@ def api_vote(args, role, prompt, options, notify):
         "state": "done",
         "session": digest(clean(v["id"]).encode())[:16],
         "usage": v["usage"],
+        "reported_model": reported_model(v.get("reported_model")),
         "evidence": redact(clean(v["evidence"], 24000 if role == "author" else 1024)),
         "verdict": v["verdict"],
         "severity": v.get("severity", "unknown"),

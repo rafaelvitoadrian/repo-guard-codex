@@ -84,7 +84,7 @@ def restore(folder, expected):
     return run
 
 
-def reviewed_comments(key, number, publish):
+def reviewed_comments(key, number, publish, synthetic=False):
     run = runs.read(key)
     if (
         not run["base"]
@@ -92,13 +92,15 @@ def reviewed_comments(key, number, publish):
         or run["ci_result"].get("incomplete")
     ):
         raise ValueError("Complete PR review required")
+    run["synthetic"] = synthetic
     run["feedback_counts"] = Counter(r["status"] for r in run["rows"])
     run["rows"] = [
         r
         for r in run["rows"]
         if r["status"] == "verified" and r["id"] not in run.get("legacy", [])
     ]
-    run["delta"] = {"added": [r["id"] for r in run["rows"]]}
+    if "delta" not in run:
+        raise ValueError("Missing PR comparison")
     print(json.dumps(comments(run, number, publish, verified=True)))
 
 

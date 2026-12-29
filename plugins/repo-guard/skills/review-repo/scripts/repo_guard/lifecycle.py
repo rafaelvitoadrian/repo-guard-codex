@@ -87,6 +87,7 @@ def standalone(args, paths):
 
 def stats(run):
     from .broker import token_count
+    from .capabilities import metrics
 
     panels = run.get("panels", [])
     sessions = [
@@ -102,6 +103,7 @@ def stats(run):
     return {
         "id": run["id"],
         "stage": run["stage"],
+        "model_panels": [metrics(p) for p in panels],
         "failed_stages": sorted(
             {
                 p["kind"]
@@ -198,15 +200,20 @@ def policies(rev):
     )[:10]
 
 
-def overview():
+def overview(request=""):
     from .inputs import commit
+    from .onboarding import plan
 
     available = inside()
     reports = [
         p.name
-        for p in Path("reports").glob("*")
-        if p.is_file()
-        and not p.is_symlink()
+        for p in (
+            sorted(Path("reports").glob("*"))
+            if not Path("reports").is_symlink()
+            else []
+        )
+        if not p.is_symlink()
+        and p.is_file()
         and p.suffix.lower() in (".json", ".sarif")
     ]
     info = {
@@ -254,9 +261,8 @@ def overview():
                 }
     else:
         info["revision"] = None
-        info["suggested"] = (
-            "triage reports" if reports else "Provide a JSON or SARIF report"
-        )
+        info["suggested"] = "triage reports" if reports else "Threat Model"
+    info.update(plan(request, bool(info.get("revision")), bool(reports)))
     print(json.dumps(redact(info), indent=2))
 
 
@@ -293,31 +299,19 @@ def classify(run):
 
 def launcher(args):
     if args.command == "start":
-        overview()
+        overview(" ".join(args.request))
     elif args.command == "new-patch-version":
         fork_review(args.run)
     elif args.command == "usage":
         rows = [stats(runs.read(p.parent.name, False)) for p in runs.entries()]
         print(json.dumps({"runs": len(rows), "history": rows}, indent=2))
     elif args.command == "providers":
-        from .broker import PROVIDERS
+        from .capabilities import matrix
 
-        print(
-            json.dumps(
-                {
-                    k: {
-                        "reasoning": ["low", "medium", "high"]
-                        if k in ("codex", "openai", "azure", "foundry")
-                        else [],
-                        "needs_model": k != "codex",
-                        "api_isolation": k != "codex",
-                        "fast_mode": False,
-                    }
-                    for k in PROVIDERS
-                },
-                indent=2,
-            )
-        )
+        report = matrix(args.check)
+        print(json.dumps(report, indent=2))
+        if args.check and report[args.check]["missing"]:
+            return 2
     else:
         raise ValueError("Unknown local command")
 

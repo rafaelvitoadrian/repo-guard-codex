@@ -243,7 +243,7 @@ def sarif(run):
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [
             {
-                "tool": {"driver": {"name": "Repo Guard", "version": "8.0.0-rc.1"}},
+                "tool": {"driver": {"name": "Repo Guard", "version": "8.0.0-rc.2"}},
                 "results": results,
             }
         ],

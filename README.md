@@ -2,29 +2,33 @@
 
 Plugin independen untuk memetakan arsitektur, meninjau kontrol, memverifikasi temuan dari laporan yang tersedia, dan membuat patch terpisah. Tidak memuat kode atau prompt Anthropic dan tidak terhubung dengan layanan Claude Security. Tidak mencari kerentanan baru secara otomatis.
 
-## Instal langsung dari GitHub
+## 1. Install di Codex
 
-Gunakan Codex CLI dengan dukungan `codex plugin`, Git, dan Python 3.9+ untuk pemeriksa patch. Pastikan Git di perangkatmu punya akses baca ke repo privat ini. Pilih salah satu cara instalasi.
+Copy-paste di terminal yang sudah memiliki akses ke repo GitHub privat ini.
 
-```sh
+```bash
 codex plugin marketplace add https://github.com/rafaelvitoadrian/repo-guard-codex.git
 codex plugin add repo-guard@rafael-tools
 ```
 
-## Alternatif instalasi lokal
+## 2. Cara menggunakan
 
-Ekstrak ZIP lengkap dengan folder tersembunyi atau gunakan hasil clone. Di terminal macOS atau Linux, dari dalam folder repo-guard-codex yang berisi README ini, jalankan
+Buka sesi Codex baru di project kamu, lalu ketik
 
-```sh
-codex plugin marketplace add "$PWD"
-codex plugin add repo-guard@rafael-tools
+```text
+Jalankan Repo Guard
 ```
 
-Untuk instalasi lokal, pertahankan folder ini sebagai sumber marketplace.
+### Pilihan mode
 
-## Cara pakai
+- **Scan Codebase** — review seluruh project.
+- **Scan Changes** — review branch, PR, commit, atau perubahan lokal.
+- **Threat Model** — pemetaan arsitektur dan STRIDE.
+- **CI Review** — verifikasi temuan keamanan yang tersedia.
 
-Buka sesi Codex baru di proyek yang ingin ditinjau. Pilih skill `review-repo` dari menu `$` atau sebutkan Repo Guard di prompt. Gunakan satu contoh berikut per sesi.
+## Contoh prompt
+
+Kamu juga bisa memilih skill `review-repo` dari menu `$` atau langsung menyebutkan mode di prompt.
 
 | Tujuan | Prompt |
 | --- | --- |
@@ -38,6 +42,19 @@ Buka sesi Codex baru di proyek yang ingin ditinjau. Pilih skill `review-repo` da
 | Laporan | Repo Guard CI Review. Verifikasi laporan di reports/results.sarif dengan agen independen dan buat patch untuk temuan yang disetujui. |
 
 Ganti nomor PR, branch, dan lokasi laporan sesuai proyek. Akses PR membutuhkan izin baca. Pemakaian model mengikuti akun Codex. Mode merupakan instruksi percakapan dan tidak mendaftarkan perintah slash Claude.
+
+## Persyaratan dan alternatif instalasi lokal
+
+Gunakan Codex CLI dengan dukungan `codex plugin`, Git, dan Python 3.9+ untuk pemeriksa patch. Jika sudah menginstal dari GitHub, lewati langkah lokal ini.
+
+Ekstrak ZIP lengkap dengan folder tersembunyi atau gunakan hasil clone. Di terminal macOS atau Linux, dari dalam folder repo-guard-codex yang berisi README ini, jalankan
+
+```sh
+codex plugin marketplace add "$PWD"
+codex plugin add repo-guard@rafael-tools
+```
+
+Untuk instalasi lokal, pertahankan folder ini sebagai sumber marketplace.
 
 ## Membaca hasil
 

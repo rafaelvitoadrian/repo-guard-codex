@@ -1,6 +1,7 @@
 """Repo Guard console and interactive terminal."""
 
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -8,8 +9,11 @@ from pathlib import Path
 from . import runs
 from .ci import ci
 from .inputs import delta
+from .integration import LEVELS, isolate
+from .metadata import architecture, context, redact
+from .panel import display, panel, watch
 from .pull import review_pr
-from .reports import counts, export, location
+from .reports import counts, export, location, save, write
 
 
 def history():
@@ -47,12 +51,17 @@ def changes(a, b):
         ids = set(ids)
         for row in (x if label == "absent" else y)["rows"]:
             if row["id"] in ids:
-                print(" ", row["id"], row["rule"], location(row))
+                print(" ", row["id"], redact(row["rule"]), redact(location(row)))
     print("Tidak muncul lagi tidak berarti sudah diperbaiki.")
 
 
 def patches(run):
-    print("Paket:", runs.bundle_status(run))
+    print(
+        "Paket:",
+        runs.bundle_status(run),
+        "Panel:",
+        run.get("patch", {}).get("panel", "—"),
+    )
     if run.get("patch"):
         p = run["patch"]
         print(runs.folder(run["id"]) / "patches")
@@ -68,7 +77,7 @@ def preview(run):
         raise ValueError("No valid patch set")
     path = runs.folder(run["id"]) / "patches" / "ALL_SECURITY_FIXES.patch"
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        print("".join(c if c.isprintable() or c == "\t" else "?" for c in line))
+        print("".join(c if c.isprintable() or c == "\t" else "?" for c in redact(line)))
 
 
 def dashboard():
@@ -110,17 +119,19 @@ def dashboard():
                     print(
                         r["id"],
                         r["status"],
-                        r["rule"],
-                        location(r),
+                        redact(r["rule"]),
+                        redact(location(r)),
                         r.get("location_check", ""),
                     )
                 cmd = input(
-                    "[>] Berikut  [<] Sebelum  [r] Resume  [p] Patch  [b] Kembali  [q] Keluar > "
+                    "[>] Berikut  [<] Sebelum  [r] Resume  [a] Agen  [p] Patch  [b] Kembali  [q] Keluar > "
                 ).strip()
                 if cmd == "q":
                     return
                 if cmd == "b":
                     break
+                if cmd == "a":
+                    display(run)
                 if cmd == "r":
                     runs.resume(key)
                 if cmd == ">" and page + 10 < len(run["rows"]):
@@ -158,10 +169,26 @@ ERRORS = (
 def parser():
     p = argparse.ArgumentParser(
         prog="repo-guard",
-        description="Review existing reports offline. Run without arguments for interactive mode.",
+        description="Review supplied reports. Model calls require panel --send. GitHub access requires pr.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 2.0.1")
+    p.add_argument("--version", action="version", version="Repo Guard 3.0.0")
     subs = p.add_subparsers(dest="command")
+    team = subs.add_parser(
+        "panel", help="preview or run three independent Codex reviews"
+    )
+    team.add_argument("run")
+    team.add_argument("target", help="finding ID or patch")
+    team.add_argument("--evidence", required=True)
+    team.add_argument("--send", action="store_true")
+    team.add_argument("--timeout", type=int, default=180)
+    live = subs.add_parser("live", help="follow stages and review activity")
+    live.add_argument("run", nargs="?", default="latest")
+    live.add_argument("--once", action="store_true")
+    ctx = subs.add_parser("context", help="store or show this project's declared facts")
+    ctx.add_argument("--set", metavar="FILE")
+    ctx.add_argument("--clear", action="store_true")
+    view = subs.add_parser("map", help="generate expandable project map")
+    view.add_argument("run", nargs="?", default="latest")
     subs.add_parser("dashboard", help="interactive history and patch dashboard")
     subs.add_parser("history", help="list local runs")
     new = subs.add_parser("review", help="import existing SARIF/JSON reports")
@@ -180,7 +207,17 @@ def parser():
         "--checks", type=int, default=1, help="number of checks at 60-second intervals"
     )
     pr.add_argument("--output", default=".repo-guard")
+    pr.add_argument("--inline", action="store_true", help="prepare inline.json locally")
+    pr.add_argument(
+        "--publish", action="store_true", help="post the inline comments to this PR"
+    )
+    auto.add_argument(
+        "--isolated",
+        action="store_true",
+        help="Linux bubblewrap, fresh output directory required",
+    )
     for command in (pr, auto):
+        command.add_argument("--fail-on", choices=LEVELS, default="off")
         command.add_argument("--reports-dir", default="reports")
         command.add_argument("--require-reports", action="store_true")
         command.add_argument(
@@ -227,10 +264,35 @@ def main():
             p.print_help()
         elif cmd in (None, "dashboard"):
             dashboard()
+        elif cmd == "panel":
+            return panel(args)
+        elif cmd == "live":
+            watch(args.run, args.once)
+        elif cmd == "context":
+            dest = runs.root() / "context.json"
+            if args.clear and args.set:
+                raise ValueError("Choose --set or --clear")
+            if args.clear:
+                dest.unlink(missing_ok=True)
+            elif args.set:
+                dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                save(dest, context(args.set))
+            print(json.dumps(context(dest) if dest.exists() else {}, indent=2))
+        elif cmd == "map":
+            run = runs.read(args.run)
+            target = runs.folder(run["id"]) / "map.html"
+            write(
+                target,
+                '<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Repo Guard</title><style>body{font:16px system-ui;max-width:960px;margin:4vw auto;padding:12px;color:#143749;background:#f3f8f8;overflow-wrap:anywhere}details{background:white;margin:6px;padding:12px;border-left:4px solid teal}summary{cursor:pointer}li{margin:6px}</style><main>REPO GUARD · '
+                + run["rev"][:12]
+                + architecture(run)
+                + "</main></html>",
+            )
+            print(target)
         elif cmd == "pr":
             return review_pr(args)
         elif cmd == "ci":
-            return ci(args)
+            return isolate(args) if args.isolated else ci(args)
         elif cmd == "review":
             show(
                 runs.start(
@@ -248,8 +310,8 @@ def main():
                 print(
                     r["id"],
                     r["status"],
-                    r["rule"],
-                    location(r),
+                    redact(r["rule"]),
+                    redact(location(r)),
                     r.get("location_check", ""),
                 )
         elif cmd == "compare":

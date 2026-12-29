@@ -1,0 +1,16 @@
+{
+    "environment": "demo",
+    "facts": {
+        "retention": 30
+    },
+    "requires": {
+        "DEMO-RETENTION": {
+            "retention": 30
+        }
+    },
+    "components": {
+        "sample": [
+            "policy"
+        ]
+    }
+}

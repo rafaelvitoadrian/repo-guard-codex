@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .inputs import MAX_ROWS, clean, commit, digest, git, inspect, local, merge, parse
+from .metadata import deployment, fingerprints, redact
 from .patches import check
 from .reports import export, save
 
@@ -78,6 +79,11 @@ def start(paths, ref, base, effort, pause=None):
         "processed": 0,
         "rows": [],
     }
+    ctx = root() / "context.json"
+    if ctx.is_file():
+        from .metadata import context
+
+        run["context"] = context(ctx)
     folder(key).mkdir(mode=0o700, parents=True)
     checkpoint(run)
     print("Run", key, flush=True)
@@ -103,7 +109,8 @@ def resume(key, pause=None):
         if pause == "file":
             return run
     if run["stage"] == "import":
-        run["rows"] = merge(run["rows"])
+        run["rows"] = merge(fingerprints(run["rows"], run["rev"], run["effort"]))
+        deployment(run)
         run["stage"] = "locations"
         checkpoint(run)
         if pause == "import":
@@ -151,7 +158,7 @@ def decide(key, path):
         if votes[0]["actor"].casefold() == votes[1]["actor"].casefold():
             raise ValueError("Use distinct reviewers")
         row = rows[fid]
-        row["reviews"] = votes
+        row["reviews"] = redact(votes)
         verdict = (
             votes[0]["verdict"]
             if votes[0]["verdict"] == votes[1]["verdict"]
@@ -234,6 +241,8 @@ def mark(key, choice):
     run = read(key)
     if bundle_status(run) in {"none", "stale"}:
         raise ValueError("No valid patch set")
+    if choice == "accepted" and run["patch"].get("panel", "approve") != "approve":
+        raise ValueError("Patch panel did not approve")
     run["patch"]["decision"] = choice
     checkpoint(run)
     return run

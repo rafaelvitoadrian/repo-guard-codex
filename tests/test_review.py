@@ -95,6 +95,156 @@ class Review(unittest.TestCase):
         self.cli("ci", code=2)
         self.assertFalse((self.repo.parent / "ci").exists())
 
+    def test_fingerprint_move(self):
+        self.cli("review", REPORT)
+        first = self.row()["id"]
+        f = self.repo / "sample.py"
+        f.write_text("# header\n" + f.read_text())
+        self.report.write_text(
+            self.report.read_text().replace('"line": 3', '"line": 4')
+        )
+        self.commit()
+        self.cli("review", REPORT, "--effort", "deep")
+        self.assertEqual(self.row()["id"], first)
+        self.assertEqual(self.row()["line"], 4)
+        self.cli("export", "latest", "out")
+        data = json.loads((self.repo / "out/results.sarif").read_text())
+        self.assertEqual(data["version"], "2.1.0")
+        self.assertEqual(
+            data["runs"][0]["results"][0]["partialFingerprints"]["repoGuard/v1"], first
+        )
+        self.assertEqual(
+            json.loads((self.repo / "out/findings.jsonl").read_text())["fingerprint"],
+            first,
+        )
+        self.cli("review", "out/results.sarif")
+        self.assertEqual(first, self.row()["id"])
+
+    def test_context_map_and_redaction(self):
+        ctx = self.repo / "context.json"
+        obj = {
+            "environment": "local",
+            "facts": {"days": 30},
+            "requires": {"DEMO-RETENTION": {"days": 7}},
+            "components": {"<sample>": ["log"]},
+        }
+        ctx.write_text(json.dumps(obj))
+        self.cli("context", "--set", ctx)
+        self.cli("review", REPORT)
+        self.assertEqual("mismatch", self.row()["deployment"])
+        view = Path(self.cli("map").strip()).read_text()
+        self.assertIn("&lt;sample&gt;", view)
+        self.assertIn("<details>", view)
+        self.assertIn("sample.py", view)
+        self.cli("context", "--clear")
+        self.assertEqual(self.state()["context"]["environment"], "local")
+        obj["notes"] = "password=SUPERPRIVATE"
+        ctx.write_text(json.dumps(obj))
+        self.cli("context", "--set", ctx, code=2)
+        self.report.write_text(
+            '[{"rule":"token=SUPERPRIVATE","path":"sample.py","line":3}]'
+        )
+        self.cli("review", REPORT)
+        self.assertEqual(self.row()["deployment"], "unknown")
+        self.cli("export", "latest", "public")
+        for f in (self.repo / "public").iterdir():
+            self.assertNotIn("SUPERPRIVATE", f.read_text())
+            self.assertIn("REDACTED", f.read_text())
+
+    def test_panel_sessions(self):
+        # Deliberately simulate the JSONL boundary without account access.
+        fake = self.repo / "codex"
+        fake.write_text("""#!/usr/bin/env python3
+import json, os, sys, uuid
+q=sys.stdin.read()
+assert 'SECRET-CANARY' not in q
+if 'authentication-failure' in q:
+    print(json.dumps({'type':'error','message':'sign in again'}))
+    sys.exit(1)
+role=q.split('.')[0]
+vote='approve' if 'reviewer' in role and 'evidence-reviewer' not in role else 'verified'
+if 'independent' in role and 'split request' in q:
+    vote='unsupported'
+if 'scope' in role and 'reject request' in q:
+    vote='reject'
+print(json.dumps({'type':'thread.started','thread_id':str(uuid.uuid4())}))
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps({'verdict':vote,'evidence':'password=SECRET-CANARY'})}}))
+print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tokens':3}}))
+""")
+        fake.chmod(0o700)
+        env = dict(os.environ, PATH=str(self.repo) + os.pathsep + os.environ["PATH"])
+        self.cli("review", REPORT, "--effort", "deep")
+        fid = self.row()["id"]
+        (self.repo / "evidence").write_text("password=SECRET-CANARY")
+        cmd = ("panel", "latest", fid, "--evidence", "evidence")
+        self.assertNotIn("SECRET-CANARY", self.cli(*cmd))
+        self.assertNotIn("panels", self.state())
+        (self.repo / "evidence").write_text("authentication-failure")
+        self.cli(*cmd, "--send", env=env, code=2)
+        self.assertEqual(self.row()["status"], "needs-review")
+        self.assertIn("authentication failed", self.cli("live", "--once"))
+        (self.repo / "evidence").write_text("split request")
+        self.cli(*cmd, "--send", env=env)
+        (self.repo / "evidence").write_text("password=SECRET-CANARY")
+        self.assertEqual(self.row()["status"], "needs-review")
+        self.cli(*cmd, "--send", env=env)
+        self.assertEqual(self.row()["status"], "verified")
+        self.assertEqual(len(self.row()["reviews"]), 3)
+        live = self.cli("live", "latest", "--once")
+        self.assertIn("Token tercatat 90", live)
+        self.assertNotIn("SECRET-CANARY", live)
+        source = self.repo / "sample.py"
+        old = source.read_text()
+        source.write_text(old.replace("30", "7"))
+        diff = self.git("diff")
+        source.write_text(old)
+        for f in ("SEC-001.patch", "ALL_SECURITY_FIXES.patch"):
+            (self.repo / f).write_text(diff)
+        self.cli("patches", "latest", "--check", ".", "--ids", fid)
+        pcmd = ("panel", "latest", "patch", "--evidence", "evidence", "--send")
+        (self.repo / "evidence").write_text("reject request")
+        self.cli(*pcmd, env=env)
+        (self.repo / "evidence").write_text("test results")
+        self.assertEqual(self.state()["patch"]["panel"], "reject")
+        self.cli("patches", "latest", "--mark", "accepted", code=2)
+        self.cli(*pcmd, env=env)
+        self.assertEqual(self.state()["patch"]["panel"], "approve")
+        self.assertEqual(self.state()["patch"]["decision"], "pending")
+
+    def test_policy_inline(self):
+        self.cli("ci", "--fail-on", "low", code=3)
+        self.cli("ci", "--fail-on", "medium")
+        (self.repo / "sample.py").write_text("def retention_days():\n    return 4\n")
+        self.report.write_text('[{"rule":"example","path":"sample.py","line":2}]')
+        head = self.commit()
+        helper = self.repo / "gh"
+        helper.write_text("""#!/usr/bin/env python3
+import sys,os,json
+if '--method' in sys.argv:
+    open('payload','w').write(sys.stdin.read())
+elif '--paginate' in sys.argv:
+    pass
+elif sys.argv[-1]=='.head.sha':
+    print(os.environ['TEST_HEAD'])
+else:
+    print(json.dumps([os.environ['TEST_BASE'],os.environ['TEST_HEAD'],'open']))
+""")
+        helper.chmod(0o700)
+        env = dict(
+            os.environ,
+            PATH=str(self.repo) + os.pathsep + os.environ["PATH"],
+            TEST_BASE=self.base,
+            TEST_HEAD=head,
+        )
+        self.cli("pr", "4", "--inline", env=env)
+        self.assertFalse((self.repo / "payload").exists())
+        plan = next((self.repo / ".repo-guard").rglob("inline.json"))
+        self.assertEqual(json.loads(plan.read_text())[0]["line"], 2)
+        self.cli("pr", "4", "--publish", env=env)
+        self.assertEqual(
+            json.loads((self.repo / "payload").read_text())["commit_id"], head
+        )
+
     def test_effort(self):
         for effort, state in [
             ("quick", "unchecked"),
@@ -157,7 +307,14 @@ class Review(unittest.TestCase):
         out = self.repo / "deliver"
         self.assertEqual(
             {p.name for p in out.iterdir()},
-            {"index.html", "REPORT.md", "report.json", "findings.json"},
+            {
+                "index.html",
+                "REPORT.md",
+                "report.json",
+                "findings.json",
+                "findings.jsonl",
+                "results.sarif",
+            },
         )
         self.assertIn("&lt;script&gt;", (out / "index.html").read_text())
         self.assertNotIn("<script>", (out / "index.html").read_text())

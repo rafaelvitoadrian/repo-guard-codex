@@ -1,6 +1,9 @@
 name: Repo Guard • Report review
 description: Check existing SARIF or JSON report metadata against committed files, without running project code.
 inputs:
+  fail-on:
+    description: Minimum severity to block, or off
+    default: "off"
   repository:
     description: Relative path of the checkout to examine
     default: "."
@@ -32,6 +35,7 @@ runs:
     - id: review
       shell: bash
       env:
+        RG_THRESHOLD: ${{ inputs.fail-on }}
         RG_REPO: ${{ inputs.repository }}
         RG_HEAD: ${{ inputs.head }}
         RG_BASE: ${{ inputs.base }}
@@ -44,7 +48,7 @@ runs:
         cd -- "$GITHUB_WORKSPACE/$RG_REPO"
         out=$(mktemp -d "$RUNNER_TEMP/repo-guard.XXXXXXXX")
         echo "directory=$out" >> "$GITHUB_OUTPUT"
-        opts=()
+        opts=("--fail-on=${RG_THRESHOLD:-off}")
         if [[ -n "$RG_BASE" ]]; then opts+=("--base=$RG_BASE"); fi
         if [[ "$RG_REQUIRED" == true ]]; then opts+=(--require-reports); fi
         if [[ "$RG_STRICT" == true ]]; then opts+=(--strict); fi

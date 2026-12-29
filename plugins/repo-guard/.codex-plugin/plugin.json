@@ -15,7 +15,7 @@
     "capabilities": []
   },
   "name": "repo-guard",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "description": "Map repository architecture, review existing security findings and prepare tested remediation patches.",
   "author": {
     "name": "Rafael Vito"

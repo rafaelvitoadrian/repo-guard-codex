@@ -35,3 +35,10 @@ RG_HEAD=$(git rev-parse HEAD)
 if bash "$tmp/run.sh" 2>"$tmp/error"; then exit 1; fi
 grep -q 'Invalid JSON' "$tmp/error"
 echo 'PASS: action summary, report artifacts, malformed input'
+git checkout -q HEAD~1
+RG_HEAD=$(git rev-parse HEAD)
+export RG_THRESHOLD=low
+status=0
+bash "$tmp/run.sh" || status=$?
+test "$status" = 3
+echo 'PASS: action blocks at configured severity'

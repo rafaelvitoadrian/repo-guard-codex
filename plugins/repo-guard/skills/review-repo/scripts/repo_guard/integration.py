@@ -1,0 +1,201 @@
+"""Local policy and optional GitHub delivery for user-selected reports."""
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .inputs import commit, git
+from .metadata import redact
+
+LEVELS = ("off", "info", "low", "medium", "high", "critical")
+
+
+def gate(run, threshold):
+    blocked = [
+        r["id"]
+        for r in run["rows"]
+        if threshold != "off"
+        and (
+            r["severity"] == "unknown"
+            or LEVELS.index(r["severity"]) >= LEVELS.index(threshold)
+        )
+    ]
+    run["policy"] = {"threshold": threshold, "blocked": blocked}
+    return bool(blocked)
+
+
+def comments(run, number, publish):
+    """Only annotate new entries on added lines. Never include report text."""
+    base = git("merge-base", run["base"], run["rev"]).strip().decode()
+    added = set(run["delta"]["added"])
+    cache = {}
+    planned = []
+    for r in run["rows"]:
+        path = r["path"]
+        if (
+            r["id"] not in added
+            or not path
+            or path != redact(path)
+            or r["location_check"] != "line-present"
+        ):
+            continue
+        if path not in cache:
+            diff = git(
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--unified=0",
+                base,
+                run["rev"],
+                "--",
+                path,
+            )
+            cache[path] = [
+                range(int(start), int(start) + int(size or b"1"))
+                for start, size in re.findall(
+                    rb"^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE
+                )
+            ]
+        if not any(r["line"] in interval for interval in cache[path]):
+            continue
+        tag = f"<!-- repo-guard:{run['rev']}:{r['id']} -->"
+        body = f"Repo Guard · **{r['severity']}** · ID {r['id']}. Entri baru dari laporan. Perlu verifikasi independen.\n{tag}"
+        planned.append({"path": path, "line": r["line"], "side": "RIGHT", "body": body})
+        if len(planned) >= 20:
+            break
+    print("Inline PR:", len(planned), "publishing" if publish else "preview")
+    if publish and planned:
+        endpoint = "repos/{owner}/{repo}/pulls/" + str(number)
+
+        def gh(*args, payload=None):
+            return subprocess.check_output(["gh", "api", *args], input=payload)
+
+        head = gh(endpoint, "--jq", ".head.sha").decode().strip()
+        if head != run["rev"]:
+            raise ValueError("PR changed during review")
+        existing = gh(
+            "--paginate", endpoint + "/comments?per_page=100", "--jq", ".[].body"
+        ).decode()
+        pending = [
+            item for item in planned if item["body"].splitlines()[-1] not in existing
+        ]
+        if pending:
+            payload = {"commit_id": head, "event": "COMMENT", "comments": pending}
+            gh(
+                endpoint + "/reviews",
+                "--method",
+                "POST",
+                "--input",
+                "-",
+                payload=json.dumps(payload).encode(),
+            )
+    return planned
+
+
+def isolate(args):
+    """Offline Linux bubblewrap runner: only system binaries, package and Git objects."""
+    exe = shutil.which("bwrap")
+    if not exe:
+        raise ValueError("bubblewrap required; no unsandboxed fallback")
+    head = commit(args.head)
+    base = commit(args.base) if args.base else None
+    objects = Path(git("rev-parse", "--git-path", "objects").decode().strip()).resolve()
+    fmt = git("rev-parse", "--show-object-format").decode().strip()
+    target = Path(args.output)
+    if target.exists():
+        raise ValueError("Choose a new output directory")
+    code = """import sys,subprocess,os
+sys.path.insert(0,'/app')
+subprocess.run(['git','init','-q','--object-format='+sys.argv.pop(1)],check=True)
+os.environ['GIT_ALTERNATE_OBJECT_DIRECTORIES']='/objects'
+from repo_guard.cli import main
+raise SystemExit(main())"""
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = [
+            exe,
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--clearenv",
+            "--cap-drop",
+            "ALL",
+            "--setenv",
+            "PATH",
+            "/usr/bin:/bin",
+            "--setenv",
+            "HOME",
+            "/tmp",
+            "--setenv",
+            "LC_ALL",
+            "C.UTF-8",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+            "--ro-bind",
+            str(objects),
+            "/objects",
+            "--ro-bind",
+            str(Path(__file__).resolve().parent),
+            "/app/repo_guard",
+            "--bind",
+            tmp,
+            "/out",
+            "--chdir",
+            "/tmp",
+            "/usr/bin/python3",
+            "-IB",
+            "-c",
+            code,
+            fmt,
+            "ci",
+            "--head",
+            head,
+            "--effort",
+            args.effort,
+            "--reports-dir=" + args.reports_dir,
+            "--output=/out",
+            "--fail-on",
+            args.fail_on,
+        ]
+        if base:
+            cmd += ["--base", base]
+        if args.strict:
+            cmd.append("--strict")
+        if args.require_reports:
+            cmd.append("--require-reports")
+        result = subprocess.run(cmd, check=False, timeout=300)
+        if not (Path(tmp) / "report.json").is_file():
+            raise ValueError("Isolated check failed; no fallback")
+        target.mkdir(parents=True, mode=0o700, exist_ok=False)
+        for name in (
+            "index.html",
+            "report.json",
+            "REPORT.md",
+            "findings.json",
+            "findings.jsonl",
+            "results.sarif",
+        ):
+            src = Path(tmp) / name
+            if src.is_symlink() or not src.is_file():
+                raise ValueError("Invalid sandbox output")
+            shutil.copyfile(src, target / name)
+        return result.returncode

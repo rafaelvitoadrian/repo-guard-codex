@@ -8,6 +8,8 @@ from collections import Counter
 from html import escape
 from pathlib import Path
 
+from .metadata import redact, sarif
+
 
 def write(path, text):
     with tempfile.NamedTemporaryFile(
@@ -53,6 +55,10 @@ def summary(run):
         )
     for name, n in sorted(Counter(r["location_check"] for r in run["rows"]).items()):
         parts.append(f"- {name} **{n}**")
+    if run.get("policy"):
+        parts.append(
+            f"Policy {run['policy']['threshold']} · {len(run['policy']['blocked'])} entri melewati batas"
+        )
     if not run["inputs"]:
         parts += ["", "**Tidak ada laporan untuk diperiksa.**"]
     parts += [
@@ -68,6 +74,7 @@ def md(s):
 
 
 def export(folder, run):
+    run = redact(run)
     folder = Path(folder)
     if folder.is_symlink() or (
         not folder.is_absolute() and any(p.is_symlink() for p in folder.parents)
@@ -83,6 +90,7 @@ def export(folder, run):
         "Status",
         "Jumlah",
         "File berubah",
+        "Deployment",
     ]
     table = [
         [
@@ -94,6 +102,7 @@ def export(folder, run):
             r["status"],
             r["count"],
             {True: "ya", False: "tidak", None: "—"}[r["changed"]],
+            r.get("deployment", "unknown"),
         ]
         for r in run["rows"]
     ]
@@ -116,8 +125,19 @@ def export(folder, run):
             evidence.append(
                 f"{item['id']} · {v['actor']} · {v['verdict']} · {v['evidence']}"
             )
+    for panel in run.get("panels", []):
+        evidence.append(f"{panel['kind']} · {panel['target']} · {panel['result']}")
+        for vote in panel["votes"]:
+            evidence.append(
+                f"{vote['actor']} · {vote.get('verdict', '-')} · {vote.get('usage') or 'usage unavailable'}"
+            )
     if evidence:
         lines += ["", "## Catatan verifikasi", ""] + ["- " + md(x) for x in evidence]
+    save(folder / "results.sarif", sarif(run))
+    write(
+        folder / "findings.jsonl",
+        "".join(json.dumps(r, ensure_ascii=True) + "\n" for r in run["rows"]),
+    )
     save(folder / "report.json", run)
     save(folder / "findings.json", run["rows"])
     write(folder / "REPORT.md", "\n".join(lines) + "\n")

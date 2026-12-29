@@ -15,7 +15,9 @@ from .inputs import (
     safe_path,
     tree,
 )
-from .reports import export, summary
+from .integration import comments, gate
+from .metadata import fingerprints
+from .reports import export, save, summary
 
 
 def snapshot(ref, prefix, effort, base=None):
@@ -42,7 +44,7 @@ def snapshot(ref, prefix, effort, base=None):
         "stage": "complete",
         "effort": effort,
         "inputs": inputs,
-        "rows": inspect(merge(rows), ref, effort, base),
+        "rows": inspect(merge(fingerprints(rows, ref, effort)), ref, effort, base),
     }
 
 
@@ -55,6 +57,7 @@ def ci(args):
         prior = snapshot(base, prefix, args.effort)
         run["delta"] = delta(prior["rows"], run["rows"])
         run["base_inputs"] = len(prior["inputs"])
+    blocked = gate(run, getattr(args, "fail_on", "off"))
     text = summary(run)
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -77,4 +80,7 @@ def ci(args):
     ):
         print("Unconfirmed report locations")
         return 2
-    return 0
+    if getattr(args, "inline", False) or getattr(args, "publish", False):
+        planned = comments(run, args.number, args.publish)
+        save(dest / "inline.json", planned)
+    return 3 if blocked else 0

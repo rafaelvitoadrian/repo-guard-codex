@@ -105,6 +105,11 @@ def records(data):
                 uri = loc.get("artifactLocation", {}).get("uri")
                 yield {
                     "rule": item.get("ruleId"),
+                    "fingerprint": item.get("partialFingerprints", {}).get(
+                        "primaryLocationLineHash"
+                    )
+                    or item.get("fingerprints", {}).get("primaryLocationLineHash"),
+                    "guard_id": item.get("partialFingerprints", {}).get("repoGuard/v1"),
                     "path": unquote(uri) if uri else None,
                     "line": loc.get("region", {}).get("startLine"),
                     "severity": item.get("level", "warning"),
@@ -137,9 +142,15 @@ def parse(data, source):
             # Do not retain message, excerpts, raw secrets or a scanner's verdict.
             identity = [rule, path, line]
             key = digest(json.dumps(identity, ensure_ascii=True).encode())[:16]
+            anchor = r.get("fingerprint")
+            if anchor:
+                anchor = "producer:" + digest(clean(anchor).encode())
+            if r.get("guard_id") and re.fullmatch("[a-f0-9]{16}", r["guard_id"]):
+                anchor = "repoGuard:" + r["guard_id"]
             out.append(
                 {
                     "id": key,
+                    "anchor": anchor,
                     "rule": rule,
                     "path": path,
                     "line": line,
@@ -169,6 +180,8 @@ def merge(rows):
             result[key] = item
             continue
         row = result[key]
+        if (row["rule"], row["path"]) != (item["rule"], item["path"]):
+            raise ValueError("Conflicting fingerprint across rules or files")
         row["count"] += item["count"]
         row["sources"] = sorted(set(row["sources"] + item["sources"]))
         priority = ["unknown", "info", "low", "medium", "high", "critical"]

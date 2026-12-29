@@ -1,0 +1,48 @@
+name: Repo Guard
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Load reviewer from the base commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: trusted
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+      - name: Fetch target and comparison history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: target
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review existing reports
+        id: guard
+        uses: ./trusted
+        with:
+          repository: target
+          head: ${{ github.event.pull_request.head.sha || github.sha }}
+          base: ${{ github.event.pull_request.base.sha || '' }}
+          reports-dir: reports
+          effort: deep
+      - name: Save report
+        if: ${{ !cancelled() && steps.guard.outputs.directory != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: repo-guard-report
+          path: ${{ steps.guard.outputs.directory }}
+          retention-days: 7
+      - name: Run offline tests on trusted code
+        if: github.event_name == 'push'
+        working-directory: trusted
+        run: python3 -B -m unittest discover -s tests -p 'test_*.py' -v

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/.."
+root=$PWD
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export CODEX_HOME="$tmp/home"
+mkdir "$CODEX_HOME"
+codex plugin marketplace add "$root"
+codex plugin add repo-guard@rafael-tools
+installed=$(find "$CODEX_HOME/plugins/cache" -name SKILL.md -print -quit)
+cmp "$installed" plugins/repo-guard/skills/review-repo/SKILL.md
+checker="$(dirname "$installed")/scripts/check_patches.py"
+git init -q "$tmp/demo"
+cd "$tmp/demo"
+echo A > sample
+git add sample
+git -c user.name=Test -c user.email=test@example.org commit -qm initial
+base=$(git rev-parse HEAD)
+mkdir patches
+echo B > sample
+git diff > patches/SEC-001.patch
+git add sample
+echo C > sample
+git diff > patches/SEC-002.patch
+git diff HEAD > patches/ALL_SECURITY_FIXES.patch
+python3 "$checker" patches "$base"
+cp patches/SEC-001.patch patches/ALL_SECURITY_FIXES.patch
+if python3 "$checker" patches "$base" 2>error; then exit 1; fi
+grep -q 'mismatched patches' error
+test "$(git show :sample)" = B
+test "$(cat sample)" = C
+echo "PASS: inconsistent bundle rejected, staging and worktree preserved"

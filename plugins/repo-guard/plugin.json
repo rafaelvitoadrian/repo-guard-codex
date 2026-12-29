@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "author": {
+    "name": "Rafael Vito"
+  },
+  "description": "Map repository architecture, review existing security findings and prepare tested remediation patches.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "category": "Productivity",
+        "composerIcon": "./assets/icon.svg",
+        "defaultPrompt": [
+          "Scan Codebase — tinjau seluruh repo dan verifikasi temuan yang tersedia dengan agen independen.",
+          "Scan Changes — pilih branch, PR, commit atau perubahan lokal.",
+          "Threat Model — petakan arsitektur dan kontrol saja."
+        ],
+        "developerName": "Rafael Vito",
+        "displayName": "Repo Guard",
+        "logo": "./assets/icon.svg",
+        "shortDescription": "Review temuan dan buat patch"
+      }
+    }
+  },
+  "name": "repo-guard",
+  "version": "1.1.0"
+}

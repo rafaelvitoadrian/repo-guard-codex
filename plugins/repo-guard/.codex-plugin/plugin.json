@@ -1,0 +1,25 @@
+{
+  "interface": {
+    "category": "Productivity",
+    "composerIcon": "./assets/icon.svg",
+    "defaultPrompt": [
+      "Scan Codebase — tinjau seluruh repo dan verifikasi temuan yang tersedia dengan agen independen.",
+      "Scan Changes — pilih branch, PR, commit atau perubahan lokal.",
+      "Threat Model — petakan arsitektur dan kontrol saja."
+    ],
+    "developerName": "Rafael Vito",
+    "displayName": "Repo Guard",
+    "logo": "./assets/icon.svg",
+    "shortDescription": "Review temuan dan buat patch",
+    "longDescription": "Map repository architecture, review existing security findings and prepare tested remediation patches.",
+    "capabilities": []
+  },
+  "name": "repo-guard",
+  "version": "1.1.0",
+  "description": "Map repository architecture, review existing security findings and prepare tested remediation patches.",
+  "author": {
+    "name": "Rafael Vito"
+  },
+  "keywords": [],
+  "skills": "./skills"
+}

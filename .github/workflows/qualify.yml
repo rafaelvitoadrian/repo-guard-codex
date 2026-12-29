@@ -19,12 +19,22 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y bubblewrap
           fi
+      - name: Install pinned test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/guard-tests"
+          "$RUNNER_TEMP/guard-tests/bin/python" -m pip install anthropic==2.25.0 cvss==3.6
       - name: Synthetic regression suite
         env:
           RG_BWRAP_TESTS: '1'
         run: |
           set -euo pipefail
-          python3 -B -m unittest discover -s tests -v
+          "$RUNNER_TEMP/guard-tests/bin/python" -B - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or result.testsRun < 101:
+              raise SystemExit("Candidate requires the complete regression suite")
+          PY
           bash tests/action.sh
           bash tests/isolation.sh
   fixture:

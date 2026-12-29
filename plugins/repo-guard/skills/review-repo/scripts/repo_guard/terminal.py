@@ -21,7 +21,11 @@ def content(run, page, paths, selected=None):
     if page == "Map":
         counts = Counter(r["path"] for r in rows)
         if selected is not None:
-            return [f"{counts[p]:4}  {p}" for p in paths[selected]]
+            return [
+                f"{counts[p]:4}  {p}  "
+                + ("#" * run.get("tiles", {}).get(p, 0).bit_length())
+                for p in paths[selected]
+            ]
         lines = []
         for name, deps in run.get("context", {}).get("components", {}).items():
             lines.append("  " + name + " → " + (", ".join(deps) or "—"))
@@ -33,7 +37,8 @@ def content(run, page, paths, selected=None):
                     [
                         v["actor"]
                         for v in panel["votes"]
-                        if v.get("state") not in ("done", "failed")
+                        if v.get("state")
+                        not in ("done", "failed", "queued", "cancelled")
                     ]
                     if panel["result"] == "running"
                     else []
@@ -80,7 +85,7 @@ def content(run, page, paths, selected=None):
     return []
 
 
-def fullscreen(key):
+def fullscreen(key, options=None):
     try:
         import curses
     except ImportError as exc:
@@ -92,7 +97,19 @@ def fullscreen(key):
             curses.curs_set(0)
         except curses.error:
             pass
-        screen.timeout(500)
+        import textwrap
+
+        from .reports import write
+
+        ascii_mode = getattr(options, "ascii", False)
+        theme = getattr(options, "theme", "auto")
+        if theme != "auto" and curses.has_colors():
+            curses.start_color()
+            colors = (curses.COLOR_BLACK, curses.COLOR_WHITE)
+            curses.init_pair(1, *(colors if theme == "light" else colors[::-1]))
+            screen.bkgd(" ", curses.color_pair(1))
+        screen.timeout(2000 if getattr(options, "reduced_motion", False) else 500)
+        detail = help_open = False
         index = pos = 0
         revision = selected = None
         paths = {}
@@ -113,6 +130,15 @@ def fullscreen(key):
                     safe = "".join(
                         c if c.isprintable() else "?" for c in redact(message)
                     )
+                    if ascii_mode:
+                        safe = (
+                            safe.replace("█", "#")
+                            .replace("›", ">")
+                            .replace("→", ">")
+                            .replace("←", "<")
+                            .encode("ascii", "replace")
+                            .decode()
+                        )
                     try:
                         screen.addnstr(y, 0, safe, width - 1, style)
                     except curses.error:
@@ -142,14 +168,68 @@ def fullscreen(key):
             )
             lines = content(run, pages[index], paths, selected) or ["—"]
             pos = max(0, min(pos, len(lines) - 1))
+            g = run.get("progress", {})
+            put(
+                2,
+                f" {g.get('stage', 'import')}  {g.get('completed', 0)}/{g.get('total', 0)} sessions  {g.get('files', 0)} files  {g.get('lines', 0)} selected lines   ? Help",
+            )
+            description = [lines[pos]]
+            if index == 0 and run["rows"]:
+                r = run["rows"][pos]
+                description += [
+                    f"Deployment {r.get('deployment', 'unknown')}",
+                    f"Confidence {r.get('confidence', 'unknown')}",
+                ] + [
+                    f"{v['actor']} · {v.get('evidence', 'pending')}"
+                    for v in r.get("reviews", [])
+                ]
+            if help_open:
+                description = [
+                    "SHORTCUTS",
+                    "Tab / h l   pages",
+                    "j k   select",
+                    "Enter   inspect",
+                    "Esc   back",
+                    "p pause · r resume · x cancel queued work",
+                    "Bars = file count, # = size, active = assigned context",
+                    "q quit",
+                ]
+            side = width >= 110 and not detail
+            split = int(width * 0.57) if side else width
             size = max(1, height - 7)
             start = max(0, pos - size + 1)
-            for i in range(start, min(len(lines), start + size)):
+            for i in (
+                range(start, min(len(lines), start + size))
+                if not (detail or help_open)
+                else []
+            ):
                 put(
                     5 + i - start,
-                    ("› " if pos == i else "  ") + lines[i],
+                    (("› " if pos == i else "  ") + lines[i])[: split - 1],
                     curses.A_REVERSE if i == pos else 0,
                 )
+            if detail or help_open or side:
+                offset = 0 if detail or help_open else split
+                wrapped = [
+                    s
+                    for v in description
+                    for s in textwrap.wrap(redact(v), max(8, width - offset - 3))
+                ]
+                for j, line in enumerate(wrapped[:size]):
+                    try:
+                        screen.addnstr(
+                            5 + j,
+                            offset,
+                            "".join(
+                                c
+                                if c.isprintable() and (not ascii_mode or c.isascii())
+                                else "?"
+                                for c in line
+                            ),
+                            max(1, width - offset - 1),
+                        )
+                    except curses.error:
+                        pass
             put(
                 height - 1,
                 f" {pos + 1}/{len(lines)}   ← → Tab  •  ↑ ↓ j k  •  Enter folder  •  Esc back  •  q quit",
@@ -169,7 +249,19 @@ def fullscreen(key):
                 pos += size if ch == curses.KEY_NPAGE else 1
             if ch in (curses.KEY_UP, ord("k"), curses.KEY_PPAGE):
                 pos -= size if ch == curses.KEY_PPAGE else 1
+            if ch == ord("?"):
+                help_open = not help_open
+            if ch in (ord("p"), ord("r"), ord("x")):
+                write(
+                    runs.folder(run["id"]) / "control",
+                    {"p": "pause", "r": "resume", "x": "cancel"}[chr(ch)],
+                )
+            if ch in (10, 13, curses.KEY_ENTER) and (
+                index != 1 or selected is not None
+            ):
+                detail = not detail
             if ch == 27:
+                detail = help_open = False
                 selected = None
                 pos = 0
             if (

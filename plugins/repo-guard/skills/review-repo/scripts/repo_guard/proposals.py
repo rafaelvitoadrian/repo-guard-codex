@@ -1,12 +1,10 @@
-"""Proposals for verified entries, generated only from explicitly provided edits."""
+"""Canonical diff formatting and optional delivery of approved suggestions."""
 
 import difflib
 import re
-import tempfile
-from pathlib import Path
 
 from . import runs
-from .inputs import blob, commit, local, tree
+from .inputs import blob, local, tree
 from .metadata import redact
 
 
@@ -23,66 +21,9 @@ def patch_text(path, old, new):
 
 
 def suggest(args):
-    run = runs.read(args.run)
-    if run.get("patch"):
-        raise ValueError("Bundle already attached")
-    rows = {r["id"]: r for r in run["rows"] if r["status"] == "verified"}
-    if not rows:
-        raise ValueError("No verified findings")
-    messages = run.setdefault("patch_messages", {})
-    if commit("HEAD") != run["rev"]:
-        messages.update(
-            dict.fromkeys(rows, "Revisi HEAD telah berubah. Ulangi review.")
-        )
-        runs.checkpoint(run)
-        raise ValueError("Stale report. Review the current HEAD first.")
-    if not args.edits:
-        for fid, r in rows.items():
-            print(fid, redact(r["path"]), fid + ".txt")
-        return
-    root = Path(args.edits)
-    if not root.is_dir() or root.is_symlink():
-        raise ValueError("Provide a real edits directory")
-    files = tree(run["rev"])
-    chosen = []
-    patches = []
-    touched = set()
-    budget = 32 * 1024 * 1024
-    for fid, r in rows.items():
-        name = r["path"]
-        try:
-            if name in touched:
-                raise ValueError("Overlapping edits require manual sequencing")
-            edit = root / (fid + ".txt")
-            if not edit.exists():
-                raise ValueError("No replacement file")
-            raw = local(edit)
-            if len(raw) + files[name][1] > budget:
-                raise ValueError("Proposal size limit reached")
-            budget -= len(raw) + files[name][1]
-            part = patch_text(name, blob(files[name]).decode(), raw.decode())
-            if not part:
-                raise ValueError("No difference")
-        except (ValueError, OSError, KeyError) as exc:
-            messages[fid] = (
-                redact(str(exc))
-                if type(exc) is ValueError
-                else "File unavailable or not UTF-8"
-            )
-            continue
-        chosen.append(fid)
-        patches.append(part)
-        touched.add(name)
-    runs.checkpoint(run)
-    if not patches or len(patches) > 999:
-        raise ValueError("No usable edits or too many patches. See PATCH_STATUS.md")
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
-        for i, part in enumerate(patches, 1):
-            (root / f"SEC-{i:03}.patch").write_bytes(part.encode())
-        (root / "ALL_SECURITY_FIXES.patch").write_bytes("".join(patches).encode())
-        runs.attach(run["id"], root, chosen)
-    print(runs.folder(run["id"]) / "patches")
+    from .drafts import build
+
+    return build(args)
 
 
 def suggest_pr(args):
@@ -112,6 +53,12 @@ def suggest_pr(args):
         if digest(raw) != run["patch"]["files"][name]:
             raise ValueError("Stale patch")
         text = raw.decode()
+        if text.startswith("Repo-Guard: "):
+            header, _, text = text.partition("\n\n")
+            if not re.fullmatch(
+                rf"Repo-Guard: {fid}\nRevision: {head}\nAttempt: [1-9][0-9]*", header
+            ):
+                raise ValueError("Unexpected patch header")
         # Require canonical output, including paths, without other changes.
         removed = [
             v[1:]

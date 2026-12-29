@@ -185,13 +185,15 @@ ERRORS = (
 def parser():
     p = argparse.ArgumentParser(
         prog="repo-guard",
-        description="Review supplied reports. Model calls require panel or batch with --send. GitHub access requires pr.",
+        description="Review supplied reports. Model calls require --send. PR and hosted commands use GitHub.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 5.0.0")
+    p.add_argument("--version", action="version", version="Repo Guard 6.0.0")
     subs = p.add_subparsers(dest="command")
     team = subs.add_parser("panel", help="preview or run three independent reviews")
     team.add_argument("run")
-    team.add_argument("target", help="finding ID or patch")
+    team.add_argument(
+        "target", help="finding ID, patch:ID, or patch for the entire set"
+    )
     team.add_argument("--evidence")
     bulk = subs.add_parser(
         "batch", help="review pending findings with supplied ID.txt evidence"
@@ -211,7 +213,47 @@ def parser():
     repeat.add_argument("--evidence-dir")
     repeat.add_argument("--doc", action="append", default=[])
     repeat.add_argument("--scope", action="append", default=[])
-    for cmd in (team, bulk, repeat):
+    triage = subs.add_parser(
+        "triage", help="prioritize supplied reports with optional review panels"
+    )
+    triage.add_argument("--sealed", action="store_true")
+    triage.add_argument("--memory-mib", type=int)
+    triage.add_argument(
+        "--resolve-fact", action="append", default=[], metavar="KEY=PATH:LINE"
+    )
+    triage.add_argument("--fresh", action="store_true")
+    triage.add_argument("--evidence-dir")
+    triage.add_argument("--live", action="store_true")
+    triage.set_defaults(recheck=False)
+    control = subs.add_parser("control")
+    control.add_argument("run")
+    control.add_argument("action", choices=("pause", "resume", "cancel"))
+    draft = subs.add_parser("draft", help="propose exact edits for verified findings")
+    draft.add_argument("run")
+    draft.add_argument("--evidence", required=True)
+    draft.add_argument("--verify-patches", action="store_true")
+    draft.add_argument("--revise", action="store_true")
+    check = subs.add_parser("check-worktree")
+    check.add_argument("run")
+    review_ci = subs.add_parser(
+        "ci-review", help="require a panel for eligible committed reports"
+    )
+    review_ci.add_argument("--evidence", required=True)
+    review_ci.add_argument("--head", default="HEAD")
+    review_ci.add_argument("--base")
+    review_ci.add_argument("--reports-dir", default="reports")
+    review_ci.add_argument("--output", required=True)
+    review_ci.add_argument("--fail-on", choices=LEVELS, default="high")
+    review_ci.add_argument("--include-legacy", action="store_true")
+    for cmd in (team, bulk, repeat, triage, draft, review_ci):
+        cmd.add_argument(
+            "--agents", type=int, default=3, help="global simultaneous sessions (1..16)"
+        )
+        cmd.add_argument(
+            "--adaptive", action="store_true", default=cmd in (triage, review_ci)
+        )
+        cmd.add_argument("--reasoning", choices=("low", "medium", "high"))
+        cmd.add_argument("--radius", type=int, default=4)
         cmd.add_argument(
             "--source",
             action="store_true",
@@ -251,6 +293,7 @@ def parser():
     reg.add_argument("--trace-python", action="store_true")
     reg.add_argument("--each", action="store_true")
     reg.add_argument("--isolated", action="store_true")
+    reg.add_argument("--contract", action="append", default=[])
     reg.add_argument("--behavior", action="store_true")
     reg.add_argument("run")
     reg.add_argument("argv", nargs=argparse.REMAINDER)
@@ -277,13 +320,13 @@ def parser():
     view.add_argument("run", nargs="?", default="latest")
     dash = subs.add_parser("dashboard", help="live terminal dashboard")
     dash.add_argument("run", nargs="?", default="latest")
+    dash.add_argument("--ascii", action="store_true")
+    dash.add_argument("--theme", choices=("auto", "light", "dark"), default="auto")
+    dash.add_argument("--reduced-motion", action="store_true")
     dash.add_argument("--menu", action="store_true", help="open classic review menu")
     subs.add_parser("history", help="list local runs")
     new = subs.add_parser("review", help="import existing SARIF/JSON reports")
-    triage = subs.add_parser(
-        "triage",
-        help="prioritize existing JSON or SARIF reports and report directories",
-    )
+
     for item in (new, triage):
         item.add_argument("reports", nargs="+")
         item.add_argument("--ref", default="HEAD")
@@ -299,6 +342,9 @@ def parser():
     )
     prop.add_argument("run")
     prop.add_argument("--edits")
+    for item in (draft, prop):
+        item.add_argument("--select", default="all")
+        item.add_argument("--allow-file", action="append", default=[])
     suggest = subs.add_parser(
         "suggest-pr", help="preview accepted single-line changes for a pull request"
     )
@@ -316,6 +362,10 @@ def parser():
     sub.add_argument("--follow", action="store_true")
     sub.add_argument("--seconds", type=int, default=15)
     sub = subs.add_parser("hosted", help="read GitHub Code Scanning alerts via gh")
+    mode = sub.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_true")
+    mode.add_argument("--alert", type=int)
+    mode.add_argument("--onboard", action="store_true")
     sub.add_argument("--latest-commit")
     sub.add_argument("--import-report", action="store_true")
     auto = subs.add_parser(
@@ -346,6 +396,7 @@ def parser():
             "--fail-on", choices=LEVELS, default="high" if command is policy else "off"
         )
     for command in (pr, auto):
+        command.add_argument("--include-legacy", action="store_true")
         command.add_argument("--reports-dir", default="reports")
         command.add_argument("--require-reports", action="store_true")
         command.add_argument(
@@ -355,7 +406,9 @@ def parser():
     auto.add_argument("--prior-head")
     for arg in (new, triage, auto, pr):
         arg.add_argument(
-            "--effort", choices=EFFORTS, default="deep" if arg != new else "standard"
+            "--effort",
+            choices=EFFORTS + (("auto",) if arg in (new, triage) else ()),
+            default="deep" if arg != new else "standard",
         )
     diff = subs.add_parser("compare", help="compare runs by rule, path and line")
     diff.add_argument("before")
@@ -399,6 +452,7 @@ def main():
             "patches",
             "suggest-patches",
             "suggest-pr",
+            "draft",
         ):
             with runs.writer(args.run) as key:
                 args.run = key
@@ -422,7 +476,7 @@ def dispatch(p, args):
             and not getattr(args, "menu", False)
             and runs.entries()
         ):
-            fullscreen(getattr(args, "run", "latest"))
+            fullscreen(getattr(args, "run", "latest"), args)
         else:
             dashboard()
     elif cmd == "gate":
@@ -434,6 +488,7 @@ def dispatch(p, args):
         print(json.dumps(run["policy"]))
         return 3 if blocked else 0
     elif cmd == "regress":
+        args.behavior = args.behavior or bool(args.contract)
         return regress(args)
     elif cmd == "batch":
         return batch(args)
@@ -466,6 +521,10 @@ def dispatch(p, args):
         print(target)
     elif cmd == "pr":
         return review_pr(args)
+    elif cmd == "ci-review":
+        from .pipeline import verify
+
+        return verify(args)
     elif cmd == "ci":
         return isolate(args) if args.isolated else ci(args)
     elif cmd == "reverify":
@@ -482,11 +541,38 @@ def dispatch(p, args):
         with runs.writer(current["id"]) as key:
             args.run = key
             return batch(args)
+    elif cmd == "triage" and (args.sealed or args.memory_mib is not None):
+        from .sealed import launch
+
+        return launch(args)
     elif cmd in ("review", "triage"):
         paths = evidence.triage_paths(args.reports) if cmd == "triage" else args.reports
-        show(
-            runs.start(paths, args.ref, args.base, args.effort, args.pause_after, args)
+        current = runs.start(
+            paths, args.ref, args.base, args.effort, args.pause_after, args
         )
+        show(current)
+        if (
+            cmd == "triage"
+            and current["stage"] == "complete"
+            and (args.send or args.source or args.evidence_dir)
+        ):
+            if not current["rows"]:
+                return 0
+            with runs.writer(current["id"]) as key:
+                args.run = key
+                return batch(args)
+    elif cmd == "control":
+        write(runs.folder(args.run) / "control", args.action)
+    elif cmd == "check-worktree":
+        from .drafts import check_worktree
+
+        return check_worktree(args.run)
+    elif cmd == "draft":
+        if args.revise and not args.verify_patches:
+            raise ValueError("Use --revise with --verify-patches")
+        from .drafts import build
+
+        return build(args)
     elif cmd == "suggest-patches":
         return proposals.suggest(args)
     elif cmd == "suggest-pr":
@@ -500,6 +586,7 @@ def dispatch(p, args):
     elif cmd == "hosted":
         return operations.hosted(args)
     elif cmd == "resume":
+        write(runs.folder(args.run) / "control", "resume")
         show(runs.resume(args.run))
     elif cmd == "history":
         history()

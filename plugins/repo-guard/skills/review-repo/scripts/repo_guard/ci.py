@@ -58,6 +58,10 @@ def ci(args):
         prior = snapshot(base, prefix, args.effort)
         run["delta"] = delta(prior["rows"], run["rows"])
         run["base_inputs"] = len(prior["inputs"])
+        if not getattr(args, "include_legacy", False):
+            from .tracking import baseline
+
+            baseline(run, prior)
     from .metadata import deployment
     from .tracking import track
 

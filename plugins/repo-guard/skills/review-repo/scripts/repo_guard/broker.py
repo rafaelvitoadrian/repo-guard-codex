@@ -25,6 +25,15 @@ PROVIDERS = (
 
 
 def configure(args):
+    if getattr(args, "reasoning", None) and args.provider not in (
+        "codex",
+        "openai",
+        "azure",
+        "foundry",
+    ):
+        raise ValueError(
+            "Reasoning effort requires Codex or OpenAI-compatible deployment"
+        )
     if args.provider == "bedrock":
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.:-]{0,179}", args.model or ""):
             raise ValueError("Expected a Bedrock model ID")
@@ -60,6 +69,11 @@ def reserve(args, run, data, count=3):
     # Admission estimate only. Codex has its own session overhead and output policy.
     estimate = count * (len(json.dumps(data).encode()) + 1024 + args.max_output)
     usage = [token_count(v) for p in run.get("panels", []) for v in p["votes"]]
+    usage.extend(
+        token_count(a)
+        for a in run.get("attempts", [])
+        if a.get("source") == "model" and a.get("state") != "started"
+    )
     if args.budget is not None and (
         None in usage or sum(usage) + estimate > args.budget
     ):
@@ -96,12 +110,13 @@ def exchange(provider, model, body, timeout):
     elif provider == "anthropic":
         host = "api.anthropic.com"
         endpoint = "/v1/messages"
-        headers.update(
-            {
-                "x-api-key": os.environ["ANTHROPIC_API_KEY"],
-                "anthropic-version": "2023-06-01",
-            }
-        )
+        headers["anthropic-version"] = "2023-06-01"
+        if os.getenv("ANTHROPIC_FEDERATION_RULE_ID"):
+            from .identity import federated
+
+            headers["Authorization"] = "Bearer " + federated()
+        else:
+            headers["x-api-key"] = os.environ["ANTHROPIC_API_KEY"]
     elif provider == "openai":
         host = "api.openai.com"
         endpoint = "/v1/chat/completions"
@@ -212,6 +227,7 @@ def api_vote(args, role, prompt, options, notify):
         "provider": args.provider,
         "options": options,
         "limit": args.max_output,
+        "reasoning": getattr(args, "reasoning", None),
     }
     notify("preparing")
     body = transform("request", dict(spec, prompt=prompt), args.isolated)
@@ -229,7 +245,7 @@ def api_vote(args, role, prompt, options, notify):
         "state": "done",
         "session": digest(clean(v["id"]).encode())[:16],
         "usage": v["usage"],
-        "evidence": redact(clean(v["evidence"], 1024)),
+        "evidence": redact(clean(v["evidence"], 24000 if role == "author" else 1024)),
         "verdict": v["verdict"],
         "severity": v.get("severity", "unknown"),
     }

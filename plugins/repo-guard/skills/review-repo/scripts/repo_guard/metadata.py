@@ -92,6 +92,9 @@ def deployment(run):
             if missing or not required
             else "matches"
         )
+        row["conflicts"] = sorted(
+            set(required).intersection(run.get("conflicting_facts", []))
+        )
         row["missing_facts"] = missing
         row["mismatched_facts"] = mismatch
 
@@ -194,7 +197,7 @@ def sarif(run):
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [
             {
-                "tool": {"driver": {"name": "Repo Guard", "version": "5.0.0"}},
+                "tool": {"driver": {"name": "Repo Guard", "version": "6.0.0"}},
                 "results": results,
             }
         ],

@@ -34,11 +34,21 @@ def interview(args):
     current = context(dest / "context.json") if (dest / "context.json").exists() else {}
     print("Isi fakta dan bukti singkat. Jangan masukkan kredensial.")
     env = ask("Lingkungan", current.get("environment", "local"))
-    asset = ask("Aset utama")
-    boundary = ask("Batas kepercayaan")
-    comp = ask("Komponen utama", "app")
-    deps = ask("Dependensi, pisahkan dengan koma", "-")
-    answers = [(label, ask(question)) for label, question in QUESTIONS]
+    model = dest / "interview.json"
+    last = json.loads(model.read_text()) if model.is_file() else {}
+    if last.get("environment") != env:
+        last = {}
+    asset = ask("Aset utama", last.get("asset", "belum diketahui"))
+    boundary = ask("Batas kepercayaan", last.get("boundary", "belum diketahui"))
+    comp = ask("Komponen utama", last.get("comp", "app"))
+    deps = ask(
+        "Dependensi, pisahkan dengan koma",
+        ", ".join(current.get("components", {}).get(comp, [])) or "-",
+    )
+    answers = [
+        (label, ask(question, last.get("answers", {}).get(label, "belum diketahui")))
+        for label, question in QUESTIONS
+    ]
     ctx = dict(
         current,
         environment=env,
@@ -71,6 +81,21 @@ def interview(args):
     print(text)
     if args.save:
         dest.mkdir(mode=0o700, parents=True, exist_ok=True)
-        write(dest / "THREAT_MODEL.md", text)
+        previous = dest / "THREAT_MODEL.md"
+        write(
+            previous,
+            ((previous.read_text() + "\n---\n") if previous.exists() else "") + text,
+        )
+        save(
+            model,
+            {
+                "environment": env,
+                "asset": asset,
+                "boundary": boundary,
+                "comp": comp,
+                "answers": dict(answers),
+                "revision": rev,
+            },
+        )
         save(dest / "context.json", ctx)
         print(dest / "THREAT_MODEL.md")

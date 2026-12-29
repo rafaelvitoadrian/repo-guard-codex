@@ -72,7 +72,7 @@ def extra_reports(folder, run, write, save, md):
         notes.append(md(patch["reason"]))
     write(folder / "PATCH_STATUS.md", "\n".join(notes) + "\n")
     receipt = {
-        "version": "5.0.0",
+        "version": "6.0.0",
         "run": run["id"],
         "revision": run["rev"],
         "base": run.get("base"),
@@ -80,6 +80,12 @@ def extra_reports(folder, run, write, save, md):
         "policy": run.get("policy"),
         "ci": run.get("ci_result"),
         "tracking": run.get("tracking"),
+        "legacy": run.get("legacy", []),
+        "stamp": run.get("stamp"),
+        "input_flags": run.get("input_flags", []),
+        "citations": run.get("citations", {}),
+        "resolutions": run.get("resolutions", {}),
+        "conflicting_facts": run.get("conflicting_facts", []),
         "patch": patch.get("decision"),
         "patch_hashes": patch.get("files"),
         "coverage": run.get("coverage"),

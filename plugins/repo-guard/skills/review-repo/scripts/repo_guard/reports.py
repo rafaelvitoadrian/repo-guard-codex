@@ -48,6 +48,8 @@ def counts(run):
 def summary(run):
     parts = ["# Repo Guard", "", f"Commit `{run['rev']}` · {run['effort']}", ""]
     parts += [f"- {label} **{n}**" for label, n in counts(run)]
+    if "legacy" in run:
+        parts.append(f"- Temuan lama di luar gate **{len(run['legacy'])}**")
     if run.get("delta") is not None:
         d = run["delta"]
         parts += [
@@ -96,12 +98,30 @@ def md(s):
 
 def export(folder, run):
     run = redact(run)
+    confirmed = [r for r in run["rows"] if r["status"] == "verified"]
+    run["stamp"] = {
+        "revision": run["rev"],
+        "verified": len(confirmed),
+        "severity": dict(Counter(r["severity"] for r in confirmed)),
+        "pending": sum(
+            r["status"] == "needs-review" and r["id"] not in run.get("legacy", [])
+            for r in run["rows"]
+        ),
+        "legacy": len(run.get("legacy", [])),
+        "complete": bool(run["inputs"])
+        and all(
+            r["status"] in ("verified", "unsupported")
+            or r["id"] in run.get("legacy", [])
+            for r in run["rows"]
+        ),
+    }
     folder = Path(folder)
     if folder.is_symlink() or (
         not folder.is_absolute() and any(p.is_symlink() for p in folder.parents)
     ):
         raise ValueError("Refusing symlink in report destination")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    save(folder / "integrity.json", {"status": "pending", "revision": run["rev"]})
     ignore = folder / ".gitignore"
     if not ignore.exists():
         write(ignore, "*\n")
@@ -178,6 +198,29 @@ def export(folder, run):
         ]
     if evidence:
         lines += ["", "## Catatan verifikasi", ""] + ["- " + md(x) for x in evidence]
+    save(folder / "verified.json", {"stamp": run["stamp"], "rows": confirmed})
+    save(folder / "verified.sarif", sarif(dict(run, rows=confirmed)))
+    write(
+        folder / "VERIFIED.md",
+        "\n".join(
+            [
+                "# Terverifikasi",
+                f"Commit {run['rev']} · {len(confirmed)} terverifikasi · {run['stamp']['pending']} menunggu",
+                "",
+            ]
+            + [
+                f"- {r['id']} · {r['severity']} · {md(r['rule'])} · {md(location(r))}"
+                for r in confirmed
+            ]
+        )
+        + "\n",
+    )
+    write(
+        folder / "patches.jsonl",
+        "".join(
+            json.dumps(item, sort_keys=True) + "\n" for item in run.get("attempts", [])
+        ),
+    )
     from .artifacts import extra_reports
 
     extra_reports(folder, run, write, save, md)
@@ -216,6 +259,36 @@ td,th{{padding:12px;border-bottom:1px solid #e5ecee;min-width:80px}}th{{backgrou
 </style><main><b>REPO GUARD / {run["effort"].upper()}</b><h1>Hasil review</h1>
 <code>{run["rev"]} · {run["id"]}</code><section>{cards}</section><p>{extra}</p>
 <h2>{ptext}</h2><article><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table></article>{notes}</main></html>""",
+    )
+
+    from .inputs import digest
+    from .metadata import SECRET
+
+    files = {}
+    for entry in sorted(folder.iterdir()):
+        if (
+            entry.name in (".gitignore", "integrity.json")
+            or entry.is_dir()
+            or entry.name.startswith(".repo-guard")
+        ):
+            continue
+        if entry.is_symlink():
+            raise ValueError("Linked report output")
+        raw = entry.read_bytes()
+        if SECRET.search(raw.decode().replace("[REDACTED]", "")):
+            save(
+                folder / "integrity.json", {"status": "failed", "revision": run["rev"]}
+            )
+            raise ValueError("Potential residual credential in report output")
+        files[entry.name] = digest(raw)
+    save(
+        folder / "integrity.json",
+        {
+            "status": "passed",
+            "check": "known credential patterns",
+            "sha256": files,
+            "stamp": run["stamp"],
+        },
     )
 
 

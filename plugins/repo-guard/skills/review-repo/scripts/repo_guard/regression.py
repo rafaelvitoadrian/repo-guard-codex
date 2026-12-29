@@ -28,7 +28,11 @@ def regress(args):
     status = 0
     if args.each:
         for i in range(len(parts)):
+            if runs.stop_requested(run):
+                return 130
             status = max(status, execute(run, args, parts[: i + 1]))
+    if runs.stop_requested(run):
+        return 130
     return max(status, execute(run, args, []))
 
 
@@ -44,6 +48,7 @@ def execute(run, args, parts):
         "part": parts[-1] if parts else name,
         "isolated": args.isolated,
         "check_behavior": args.behavior,
+        "contracts": args.contract,
         "sha256": digest(raw),
         "before": None,
         "after": None,
@@ -109,14 +114,17 @@ def execute(run, args, parts):
                 shutil.rmtree(cwd / ".git")
                 cmd = sandbox(cwd) + cmd
             try:
-                with tempfile.TemporaryFile() as output:
+                with (
+                    tempfile.TemporaryFile() as output,
+                    tempfile.TemporaryFile() as err,
+                ):
                     result_proc = subprocess.run(
                         cmd,
                         env=env,
                         cwd=cwd,
                         stdin=subprocess.DEVNULL,
                         stdout=output if args.behavior else subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
+                        stderr=err if args.behavior else subprocess.DEVNULL,
                         timeout=args.timeout,
                         check=False,
                     )
@@ -124,11 +132,23 @@ def execute(run, args, parts):
                     if args.behavior:
                         import hashlib
 
-                        output.seek(0)
-                        h = hashlib.sha256()
-                        for chunk in iter(lambda: output.read(65536), b""):
-                            h.update(chunk)
-                        result[stage + "_output"] = h.hexdigest()
+                        from .inputs import safe_path
+
+                        hashes = {}
+                        for label, stream in (("stdout", output), ("stderr", err)):
+                            stream.seek(0)
+                            h = hashlib.sha256()
+                            for chunk in iter(
+                                lambda stream=stream: stream.read(65536), b""
+                            ):
+                                h.update(chunk)
+                            hashes[label] = h.hexdigest()
+                        for artifact_name in args.contract:
+                            artifact = cwd / safe_path(artifact_name)
+                            if cwd not in artifact.resolve().parents:
+                                raise ValueError("Contract outside test directory")
+                            hashes["file:" + artifact_name] = digest(local(artifact))
+                        result[stage + "_output"] = hashes
             except subprocess.TimeoutExpired:
                 status = "timeout"
             print(stage, status, flush=True)

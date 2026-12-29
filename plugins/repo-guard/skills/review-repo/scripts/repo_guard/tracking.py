@@ -1,4 +1,4 @@
-"""Unresolved supplied reports for earlier PR pushes, scoped to unchanged blobs."""
+"""Unresolved supplied reports for earlier PR pushes, scoped to Git lines that survived subsequent edits."""
 
 import json
 
@@ -26,12 +26,20 @@ def track(run, args, prefix, snapshot):
         return []
     files = tree(run["rev"])
     active = {r["id"]: record(r, files, run["rev"]) for r in run["rows"]}
+    mapped = {}
     hold = []
     changed = []
     for fid, item in earlier.items():
         path = item["path"]
-        if not item["blob"] or files.get(path, (None,))[0] != item["blob"]:
+        line = translate(item, run["rev"], files, mapped)
+        if line is None:
             changed.append(fid)
+            continue
+        item = dict(item, line=line or None, revision=run["rev"], blob=files[path][0])
+        if fid in run.get("legacy", []) and all(
+            active[fid][k] == item[k]
+            for k in ("severity", "source_confidence", "path", "line")
+        ):
             continue
         prev = {"rows": [item]}
         blocked = gate(prev, args.fail_on, args.min_confidence)
@@ -55,8 +63,82 @@ def record(row, files, rev):
     return {
         "id": row["id"],
         "path": row["path"],
+        "line": row.get("line"),
         "blob": files.get(row["path"], (None,))[0],
         "severity": row["severity"],
         "source_confidence": row.get("source_confidence", "unknown"),
         "revision": rev,
     }
+
+
+def translate(item, rev, files, cache):
+    """Return the mapped line only if it survived every diff hunk."""
+    import re
+
+    from .inputs import git
+
+    path = item["path"]
+    if not item.get("blob") or path not in files:
+        return None
+    line = item.get("line")
+    if item["blob"] == files[path][0]:
+        return line or 0
+    if not line or files[path][1] > 2**21:
+        return None
+    key = item["revision"], path
+    if key not in cache:
+        if len(cache) >= 250:
+            return None
+        diff = git(
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "-U0",
+            key[0],
+            rev,
+            "--",
+            path,
+        )
+        cache[key] = re.findall(
+            rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE
+        )
+    if not cache[key]:
+        return None
+    offset = 0
+    for a, b, _, d in cache[key]:
+        start, removed, added = int(a), int(b or 1), int(d or 1)
+        if start <= line < start + removed:
+            return None
+        if line >= start + removed and (removed or line > start):
+            offset += added - removed
+    return line + offset
+
+
+def baseline(run, prior):
+    old = {r["id"]: r for r in prior["rows"]}
+    before, after = tree(prior["rev"]), tree(run["rev"])
+    cache = {}
+    legacy = []
+    for row in run["rows"]:
+        other = old.get(row["id"])
+        fields = (
+            "path",
+            "rule",
+            "severity",
+            "source_confidence",
+            "root_cause",
+            "cvss4",
+        )
+        if (
+            not other
+            or row.get("location_check") not in {"file-present", "line-present"}
+            or any(other.get(k) != row.get(k) for k in fields)
+        ):
+            continue
+        if translate(record(other, before, prior["rev"]), run["rev"], after, cache) == (
+            row["line"] or 0
+        ):
+            legacy.append(row["id"])
+    run["legacy"] = sorted(legacy)

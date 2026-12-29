@@ -93,6 +93,7 @@ def review(args, role, kind, data, notify):
     ]
     job = {
         "role": role,
+        "reasoning": getattr(args, "reasoning", None),
         "kind": kind,
         "data": data,
         "provider": args.provider,

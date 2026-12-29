@@ -179,7 +179,9 @@ def coverage(run):
     run["components_review"] = grouped
 
 
-def supplement(run, row, source):
+def supplement(run, row, source, radius=4):
+    if not 0 <= radius <= 100:
+        raise ValueError("Use a radius of 0..100 lines")
     docs = run.get("scope", {}).get("documents", {})
     if not docs and not source:
         return {}
@@ -205,11 +207,11 @@ def supplement(run, row, source):
         lines = text.split("\n")
         if "\0" in text or n > len(lines) - int(text.endswith("\n")):
             raise ValueError("Source location unavailable")
-        lo = max(0, n - 5)
+        lo = max(0, n - radius - 1)
         data["source"] = {
             "path": name,
             "start": lo + 1,
-            "text": "\n".join(lines[lo : n + 4]),
+            "text": "\n".join(lines[lo : n + radius]),
         }
     return redact(data)
 

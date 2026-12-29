@@ -22,6 +22,8 @@ def process(operation, spec):
                 max_completion_tokens=spec["limit"],
                 response_format={"type": "json_object"},
             )
+        if spec.get("reasoning"):
+            body["reasoning_effort"] = spec["reasoning"]
         return body
     doc = json.loads(spec["raw"])
     u = doc["usage"]

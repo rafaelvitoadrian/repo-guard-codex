@@ -43,6 +43,10 @@ def assess(run):
         located += present
         reviewed += distinct >= 2
         decided += agreement
+    from .provenance import related
+
+    related(rows)
+    for row in rows:
         if row["evidence_group"]:
             groups[row["evidence_group"]].append(row["id"])
     coverage(run)
@@ -92,6 +96,7 @@ def discover(rev):
     return redact(
         {
             "files": len(paths),
+            "recommended_effort": "deep" if len(paths) <= 2000 else "standard",
             "technologies": sorted(tech),
             "documents": docs,
             "directories": dict(

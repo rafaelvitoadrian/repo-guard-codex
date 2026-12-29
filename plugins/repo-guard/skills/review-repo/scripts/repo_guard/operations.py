@@ -56,8 +56,8 @@ def install(args):
 
 
 def session(args):
-    if not 1 <= args.seconds <= 300:
-        raise ValueError("Choose 1..300 seconds")
+    if not 0 <= args.seconds <= 300:
+        raise ValueError("Choose 0..300 seconds, 0 follows until interrupted")
     end = time.monotonic() + args.seconds
     last = None
     while True:
@@ -67,6 +67,16 @@ def session(args):
         view = {
             "run": run["id"],
             "stage": run["stage"],
+            "progress": run.get("progress"),
+            "activity": [
+                {
+                    "target": p["target"],
+                    "source": p.get("read"),
+                    "agents": [[v["actor"], v["state"]] for v in p["votes"]],
+                }
+                for p in events
+                if p["result"] == "running"
+            ],
             "coverage": run.get("coverage"),
             "component": current.get("component"),
             "target": current.get("target"),
@@ -80,13 +90,45 @@ def session(args):
         if view != last:
             print(json.dumps(redact(view)), flush=True)
             last = view
-        if time.monotonic() >= end or not args.follow:
+        if (args.seconds and time.monotonic() >= end) or not args.follow:
             break
         time.sleep(0.5)
 
 
 def hosted(args):
     """Read only open GitHub Code Scanning metadata for this repo."""
+    if args.onboard:
+        print(
+            "GitHub → Settings → Advanced Security → Code scanning → Set up. Enable CodeQL or upload results.sarif. Grant read access to security events, then use repo-guard hosted --status."
+        )
+        return
+    if args.alert is not None or args.status:
+        if args.alert is not None and args.alert <= 0:
+            raise ValueError("Positive alert ID required")
+        endpoint = f"alerts/{args.alert}" if args.alert else "analyses?per_page=1"
+        query = (
+            "{number,state,rule:.rule.id,severity:.rule.security_severity_level,url:.html_url,revision:.most_recent_instance.commit_sha,location:.most_recent_instance.location}"
+            if args.alert
+            else ".[]|{revision:.commit_sha,tool:.tool.name,created_at,results_count,error}"
+        )
+        raw = subprocess.check_output(
+            [
+                "gh",
+                "api",
+                "repos/{owner}/{repo}/code-scanning/" + endpoint,
+                "--jq",
+                query,
+            ],
+            timeout=45,
+            stderr=subprocess.DEVNULL,
+        )
+        print(
+            json.dumps(
+                redact(json.loads(raw)) if raw.strip() else {"status": "no analyses"},
+                indent=2,
+            )
+        )
+        return
     if args.import_report and args.latest_commit is None:
         raise ValueError("Select --latest-commit for import")
     cmd = [

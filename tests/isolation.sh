@@ -88,3 +88,18 @@ for test in runs.read("latest")["patch"]["regressions"]:
     assert test["line_coverage"]=={"added":1,"executed":1,"status":"measured"},test
 print("PASS: measured added lines per patch and combined")
 PY
+python3 -IB - "$(dirname "$cli")" <<'PY'
+from unittest.mock import patch
+import json,sys,uuid
+sys.path.insert(0,sys.argv[1])
+from repo_guard import broker,cli,runs,sealed
+args=cli.parser().parse_args(["triage","reports","--provider","openai","--model","demo","--sealed","--send","--source"])
+def answer(provider,model,body,timeout):
+    assert provider=="openai" and model=="demo" and "return 30" in body["messages"][-1]["content"]
+    return json.dumps({"id":str(uuid.uuid4()),"usage":{"prompt_tokens":11,"completion_tokens":8},"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"verdict":"verified","evidence":"test policy"})}}]})
+with patch.object(broker,"exchange",side_effect=answer) as api:
+    assert sealed.launch(args)==0 and api.call_count==3
+    result=runs.read("latest")
+    assert result["isolation"]["sealed"] and result["rows"][0]["status"]=="verified"
+print("PASS: sealed coordinator on tmpfs using a mock HTTPS broker")
+PY

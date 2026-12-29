@@ -16,10 +16,12 @@ LEVELS = ("off", "info", "low", "medium", "high", "critical")
 def gate(run, threshold, minimum="any", source=True):
     levels = ["any", "low", "medium", "high"]
     field = "source_confidence" if source else "confidence"
+    legacy = set(run.get("legacy", []))
     blocked = [
         r["id"]
         for r in run["rows"]
         if threshold != "off"
+        and r["id"] not in legacy
         and (source or r.get("status") != "unsupported")
         and (
             r.get(field, "unknown") == "unknown"
@@ -198,6 +200,8 @@ raise SystemExit(main())"""
             cmd += ["--base", base]
         if args.prior_head:
             cmd += ["--prior-head", commit(args.prior_head)]
+        if args.include_legacy:
+            cmd += ["--include-legacy"]
         if args.strict:
             cmd.append("--strict")
         if args.require_reports:
@@ -219,6 +223,11 @@ raise SystemExit(main())"""
             "PATCH_STATUS.md",
             "TRIAGE.md",
             "audit.json",
+            "verified.json",
+            "verified.sarif",
+            "VERIFIED.md",
+            "integrity.json",
+            "patches.jsonl",
         ):
             src = Path(tmp) / name
             if src.is_symlink() or not src.is_file():

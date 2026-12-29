@@ -557,8 +557,10 @@ def dispatch(p, args):
         return lifecycle.preferences(args)
     if cmd == "remind" and not lifecycle.preferences(args):
         return 0
-    if cmd == "dashboard" or (
-        cmd == "triage" and args.tui and not getattr(args, "sealed_child", False)
+    if not getattr(args, "sealed_child", False) and (
+        cmd == "dashboard"
+        or (cmd == "triage" and args.tui)
+        or getattr(args, "send", False)
     ):
         lifecycle.preferences(args)
     if cmd == "publishable-sarif":

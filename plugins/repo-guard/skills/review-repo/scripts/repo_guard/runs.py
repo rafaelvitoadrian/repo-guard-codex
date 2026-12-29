@@ -459,16 +459,7 @@ def require_approval(run):
                 or vote_result("patch", part["votes"]) != "approve"
             ):
                 raise ValueError("Approve each individual patch before the bundle")
-    latest = {
-        (
-            t["command"],
-            t.get("part"),
-            t.get("check_behavior"),
-            tuple(t.get("contracts", [])),
-        ): t["after"]
-        if type(t["before"]) is int and t.get("behavior") != "changed"
-        else None
-        for t in p.get("regressions", [])
-    }
-    if any(status != 0 for status in latest.values()):
+    from .artifacts import latest_tests, test_passed
+
+    if not all(test_passed(t) for t in latest_tests(p)):
         raise ValueError("Regression tests did not pass")

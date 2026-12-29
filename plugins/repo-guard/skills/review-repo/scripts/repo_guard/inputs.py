@@ -123,7 +123,15 @@ def records(data):
 
 def sarif_record(item, loc, index, rule_props):
     props = item.get("properties", {})
+    from .metadata import redact
+
     uri = loc.get("artifactLocation", {}).get("uri")
+    reasons = [
+        redact(" ".join(entry["justification"].split())[:512])
+        for entry in array(item.get("suppressions", []))
+        if isinstance(entry.get("justification"), str)
+        and entry["justification"].strip()
+    ][:8]
     anchor = item.get("partialFingerprints", {}).get(
         "primaryLocationLineHash"
     ) or item.get("fingerprints", {}).get("primaryLocationLineHash")
@@ -139,6 +147,7 @@ def sarif_record(item, loc, index, rule_props):
             props.get("tags"),
             [rule_props.get(k) for k in ("tags", "cwe", "cwe_id", "other_cwe_ids")],
         ],
+        "prior_reasons": reasons or props.get("prior_reasons", []),
         "previous_status": props.get("previous_status") or props.get("status"),
         "was_suppressed": bool(item.get("suppressions") or props.get("was_suppressed")),
         **{k: item.get("properties", {}).get(k) for k in ("impact", "recommendation")},
@@ -227,6 +236,9 @@ def parse(data, source):
                         [rule, r.get("cwe"), r.get("cwe_id"), r.get("other_cwe_ids")]
                     ),
                     "preconditions": constraints(r.get("preconditions", {})),
+                    "prior_reasons": [
+                        clean(v, 512) for v in array(r.get("prior_reasons", []))[:8]
+                    ],
                     "previous_status": r.get("previous_status")
                     if r.get("previous_status")
                     in ("verified", "unsupported", "needs-review")
@@ -275,6 +287,9 @@ def merge(rows):
         row["was_suppressed"] = bool(
             row.get("was_suppressed") or item.get("was_suppressed")
         )
+        row["prior_reasons"] = sorted(
+            set(row.get("prior_reasons", []) + item.get("prior_reasons", []))
+        )[:8]
         if row.get("previous_status") != item.get("previous_status"):
             row["previous_status"] = None
         if row.get("root_cause") != item.get("root_cause"):

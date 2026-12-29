@@ -3,6 +3,27 @@
 from .inputs import digest
 
 
+def latest_tests(patch):
+    """A rerun supersedes only the same part, test command and contract."""
+    return {
+        (
+            t["command"],
+            t.get("part"),
+            t.get("check_behavior"),
+            tuple(t.get("contracts", [])),
+        ): t
+        for t in patch.get("regressions", [])
+    }.values()
+
+
+def test_passed(test):
+    return (
+        type(test.get("before")) is int
+        and test.get("after") == 0
+        and test.get("behavior") != "changed"
+    )
+
+
 def patch_state(run, row):
     fid = row["id"]
     patch = run.get("patch", {})
@@ -14,12 +35,17 @@ def patch_state(run, row):
             return "rejected"
         if patch.get("panel") == "reject":
             return "declined"
-        tests = [patch.get("automatic_tests", {}), *patch.get("regressions", [])]
-        if any(t.get("after") not in (0, None) for t in tests):
+        tests = list(latest_tests(patch))
+        auto = patch.get("automatic_tests", {})
+        if auto.get("status") == "tested" or "after" in auto:
+            tests.append(auto)
+        if any(t.get("after") is None for t in tests):
+            return "incomplete"
+        if not all(test_passed(t) for t in tests):
             return "test-failed"
         if patch.get("panel") == "needs-review":
             return "incomplete"
-        if not any(t.get("after") == 0 and not t.get("part") for t in tests):
+        if not any(t.get("part") in (None, "ALL_SECURITY_FIXES.patch") for t in tests):
             return "untested"
         return patch.get("decision", "pending")
     if "HEAD" in reason:

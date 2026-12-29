@@ -687,3 +687,67 @@ class Candidate(unittest.TestCase):
         self.assertIn("manual", output)
         self.assertIn("sebelum 1 · sesudah 0", output)
         self.assertNotIn("Belum dijalankan", output)
+
+    def test_manual_bundle_status_after_retest(self):
+        from repo_guard import artifacts
+
+        row = {"status": "verified", "id": "test"}
+        result = {
+            "part": "ALL_SECURITY_FIXES.patch",
+            "command": "same",
+            "before": 1,
+            "after": 1,
+        }
+        patch = {
+            "order": ["test"],
+            "decision": "accepted",
+            "panel": "approve",
+            "regressions": [result],
+        }
+        run = {"patch": patch}
+        self.assertEqual(artifacts.patch_state(run, row), "test-failed")
+        patch["regressions"].append(dict(result, after=0))
+        self.assertEqual(artifacts.patch_state(run, row), "accepted")
+        patch["regressions"].append(
+            dict(result, after=0, command="different", behavior="changed")
+        )
+        self.assertEqual(artifacts.patch_state(run, row), "test-failed")
+
+    def test_model_privacy_and_budget_preferences(self):
+        env = dict(self.fake(), HOME=str(self.repo.parent / "private"))
+        cmd = ["triage", "reports", "--source", "--send", "--budget", "100000"]
+        self.cli("preferences", "--set", "block_model=on", env=env)
+        self.cli(*cmd, env=env, code=2)
+        self.assertFalse((self.repo / ".git/repo-guard").exists())
+        self.cli(
+            "preferences",
+            "--set",
+            "block_model=off",
+            "--set",
+            "budget_limit=5",
+            env=env,
+        )
+        self.cli(*cmd, env=env, code=2)
+        self.assertFalse(self.state().get("panels"))
+        self.cli("preferences", "--set", "budget_limit=0", env=env)
+        self.cli(*cmd, env=env)
+        self.assertEqual(self.row()["status"], "verified")
+
+    def test_sarif_justification_is_historical_only(self):
+        item = {
+            "ruleId": "demo",
+            "level": "note",
+            "suppressions": [
+                {
+                    "kind": "external",
+                    "justification": "retired rule, password=syntheticvalue",
+                }
+            ],
+        }
+        self.report.write_text(json.dumps({"runs": [{"results": [item]}]}))
+        self.cli("triage", "reports")
+        rendered = (self.latest().parent / "report/results.sarif").read_text()
+        self.assertNotIn("syntheticvalue", rendered)
+        self.assertIn("retired rule", rendered)
+        self.assertNotIn("suppressions", json.loads(rendered)["runs"][0]["results"][0])
+        self.assertEqual(self.row()["status"], "needs-review")

@@ -445,6 +445,8 @@ def preferences(args):
         "ascii": False,
         "reduced_motion": False,
         "reminders": True,
+        "block_model": False,
+        "budget_limit": 0,
     }
     if path.is_file():
         data = json.loads(local(path))
@@ -452,6 +454,7 @@ def preferences(args):
             not isinstance(data, dict)
             or set(data) - defaults.keys()
             or any(type(v) != type(defaults[k]) for k, v in data.items())
+            or not 0 <= data.get("budget_limit", 0) <= 100000000
             or data.get("theme", "auto") not in ("auto", "light", "dark")
         ):
             raise ValueError(
@@ -466,21 +469,42 @@ def preferences(args):
                 k, _, v = pair.partition("=")
                 if k == "theme" and v in ("auto", "light", "dark"):
                     defaults[k] = v
-                elif k in ("ascii", "reduced_motion", "reminders") and v in (
+                elif (
+                    k == "budget_limit"
+                    and v.isascii()
+                    and v.isdigit()
+                    and 0 <= int(v) <= 100000000
+                ):
+                    defaults[k] = int(v)
+                elif k in (
+                    "ascii",
+                    "reduced_motion",
+                    "reminders",
+                    "block_model",
+                ) and v in (
                     "on",
                     "off",
                 ):
                     defaults[k] = v == "on"
                 else:
                     raise ValueError(
-                        "Choose theme=auto/light/dark or ascii/reduced_motion/reminders=on/off"
+                        "Choose theme=auto/light/dark, budget_limit=0..100000000 or ascii/reduced_motion/reminders/block_model=on/off"
                     )
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             save(path, defaults)
         print(json.dumps(defaults))
     elif args.command == "remind":
         return defaults["reminders"]
-    else:
+    elif getattr(args, "send", False):
+        if defaults["block_model"]:
+            raise ValueError("Model access disabled in local preferences")
+        if defaults["budget_limit"] > 0:
+            args.budget = (
+                defaults["budget_limit"]
+                if args.budget is None
+                else min(args.budget, defaults["budget_limit"])
+            )
+    if args.command == "dashboard" or getattr(args, "tui", False):
         if getattr(args, "theme", "auto") == "auto":
             args.theme = defaults["theme"]
         args.ascii = args.ascii or defaults["ascii"]

@@ -209,6 +209,7 @@ def sarif(run):
                         "cwe",
                         "preconditions",
                         "was_suppressed",
+                        "prior_reasons",
                         "previous_status",
                         "impact",
                         "recommendation",

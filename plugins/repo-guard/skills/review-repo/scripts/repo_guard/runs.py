@@ -1,6 +1,7 @@
 """Local journal. Each checkpoint is atomic and bound to commit and input hashes."""
 
 import json
+import os
 import re
 import secrets
 import tempfile
@@ -13,7 +14,11 @@ from .reports import export, save
 
 
 def root():
-    return Path(git("rev-parse", "--absolute-git-dir").decode().strip()) / "repo-guard"
+    location = git("rev-parse", "--absolute-git-dir").decode().strip()
+    custom = os.environ.get("REPO_GUARD_HOME")
+    if custom:
+        return Path(custom).expanduser().resolve() / digest(location.encode())[:16]
+    return Path(location) / "repo-guard"
 
 
 def entries():
@@ -124,6 +129,8 @@ def decide(key, path):
         raise ValueError("Decisions locked after patch check. Start a new review.")
     rows = {r["id"]: r for r in run["rows"]}
     seen = set()
+    if not isinstance(doc["decisions"], list):
+        raise TypeError("Expected a list of decisions")
     for item in doc["decisions"]:
         fid = item["id"]
         if fid in seen or fid not in rows:
@@ -171,6 +178,8 @@ def bundle_files(directory):
         or any(not re.fullmatch(r"SEC-\d{3}\.patch", p.name) for p in parts)
     ):
         raise ValueError("Expected SEC-NNN.patch in a real directory")
+    if sum(p.stat().st_size for p in files) > 64 * 1024 * 1024:
+        raise ValueError("Patch set exceeds 64 MiB")
     return {p.name: digest(local(p)) for p in files}
 
 

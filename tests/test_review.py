@@ -82,6 +82,19 @@ class Review(unittest.TestCase):
         (self.repo / "votes.json").write_text(json.dumps(doc))
         self.cli("decide", "latest", "votes.json", code=code)
 
+    def test_storage_and_output(self):
+        env = dict(os.environ, REPO_GUARD_HOME=str(self.repo.parent / "state"))
+        self.cli("review", REPORT, env=env)
+        self.assertIn("complete", self.cli("history", env=env))
+        self.assertFalse((self.repo / ".git/repo-guard").exists())
+        self.cli("ci", "--output", ".", code=2)
+        self.assertFalse((self.repo / "REPORT.md").exists())
+        (self.repo / ".repo-guard").symlink_to(
+            self.repo.parent, target_is_directory=True
+        )
+        self.cli("ci", code=2)
+        self.assertFalse((self.repo.parent / "ci").exists())
+
     def test_effort(self):
         for effort, state in [
             ("quick", "unchecked"),
@@ -201,7 +214,9 @@ class Review(unittest.TestCase):
         combined.write_text(diff.replace("+    return 7", "+    return 8"))
         self.cli(*cmd, code=2)
         combined.write_text(diff)
+        count = self.git("count-objects")
         self.assertIn("PASS", self.cli(*cmd))
+        self.assertEqual(count, self.git("count-objects"))
         self.assertIn("+    return 7", self.cli("patches", "latest", "--show"))
         self.cli("patches", "latest", "--mark", "rejected")
         self.cli("dashboard", data="1\np\naccepted\nq\n")

@@ -3,7 +3,6 @@
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -23,7 +22,23 @@ def check(folder, base):
     if prefix:
         raise ValueError("Run the patch checker from the repository root")
     with tempfile.TemporaryDirectory() as tmp:
-        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
+        # Keep temporary trees and patch contents outside the original object store.
+        objects = Path(
+            subprocess.check_output(["git", "rev-parse", "--git-path", "objects"])
+            .decode()
+            .strip()
+        ).resolve()
+        isolated = Path(tmp) / "objects"
+        isolated.mkdir()
+        alternates = [str(objects)]
+        if os.getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+            alternates.append(os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"])
+        env = dict(
+            os.environ,
+            GIT_INDEX_FILE=str(Path(tmp) / "index"),
+            GIT_OBJECT_DIRECTORY=str(isolated),
+            GIT_ALTERNATE_OBJECT_DIRECTORIES=os.pathsep.join(alternates),
+        )
 
         def git(*args):
             return subprocess.check_output(
@@ -48,7 +63,3 @@ def check(folder, base):
         if result == start or result != simulate([combined]):
             raise ValueError("Empty change or mismatched patches")
         print("PASS: equivalent changes and reversible patches")
-
-
-if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve(), sys.argv[2])

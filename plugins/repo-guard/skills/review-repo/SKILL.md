@@ -14,6 +14,8 @@ Use the requested effort. Default to standard when unspecified.
 - standard: check file existence at the selected commit, review design controls and process the supplied findings with independent review where possible.
 - deep: also check line positions, document component coverage and compensating controls for each supplied finding, request a separate patch reviewer and run available trusted offline regression tests. Never increase scope beyond the authorized project.
 
+For a review of existing GitHub PR reports, use RG pr NUMBER from the right repository with authorized gh read access. Use --reports-dir if needed. It only reads committed reports and may fetch missing commits from origin. Do not poll unless asked. Point to the generated .repo-guard/pr-NUMBER/BASE-HEAD directory. For source comparison use the merge base as described below, separately from the PR metadata comparison.
+
 For history use RG history then RG show ID. For comparisons use RG compare BEFORE AFTER. For a CLI checkpoint run RG resume ID and never silently rerun against a different revision. For a previous design or agent session open only the user's selected STATUS.md and referenced evidence. Check scope, baseline SHA and changed files before continuing. Reuse completed stages only while inputs match. Treat stale evidence as needing a new review. Never claim to restore a terminated model process.
 
 ## Scope and baseline
@@ -31,7 +33,7 @@ For Threat Model finish here with a summary and control checklist. For CI Review
 
 ## Report import
 
-For accessible existing reports in supported SARIF or JSON format, use RG review --effort LEVEL --ref SHA [--base BASE_SHA] -- FILE... and retain the actual run ID. This imports supplied metadata only. Use full commit IDs and the explicit merge base where appropriate. Use only reports for the intended revision. Record ID, scope, effort, exact inputs, dirty status and next step in STATUS.md. Do not use the CLI's committed line checks as evidence about uncommitted changes. For dirty inputs use a disposable copy with a matching private snapshot or mark the affected entries pending. Where the Git directory is read-only or a report has an unsupported format, document the limitation and do the permitted design or manual evidence review separately.
+For accessible existing reports in supported SARIF or JSON format, use RG review --effort LEVEL --ref SHA [--base BASE_SHA] -- FILE... and retain the actual run ID. This imports supplied metadata only. Use full commit IDs and the explicit merge base where appropriate. Use only reports for the intended revision. Record ID, scope, effort, exact inputs, dirty status and next step in STATUS.md. Do not use the CLI's committed line checks as evidence about uncommitted changes. For dirty inputs use a disposable copy with a matching private snapshot or mark the affected entries pending. When the Git directory is read-only set REPO_GUARD_HOME to a stable private writable location outside tracked source for all invocations, recording its location for resume. For unsupported formats, document the limitation and do the permitted design or manual evidence review separately.
 
 ## Evidence and independent review
 Use supplied findings and existing project reports such as SARIF, CI annotations or audit tickets. Record source, revision, rule ID, location and expected behavior. Deduplicate by rule and underlying cause. If no reports exist, complete the design review, state that no findings were supplied, and skip remediation without claiming a clean scan.

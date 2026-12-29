@@ -69,9 +69,11 @@ def md(s):
 
 def export(folder, run):
     folder = Path(folder)
+    if folder.is_symlink() or (
+        not folder.is_absolute() and any(p.is_symlink() for p in folder.parents)
+    ):
+        raise ValueError("Refusing symlink in report destination")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if folder.is_symlink():
-        raise ValueError("Unsafe output folder")
     fields = [
         "ID",
         "Aturan",
@@ -127,7 +129,9 @@ def export(folder, run):
     )
     notes = "".join(f"<p>{escape(note)}</p>" for note in evidence)
     extra = "<br>".join(
-        escape(line.replace("**", "")) for line in summary(run).splitlines()[9:] if line
+        escape(line.replace("**", ""))
+        for line in summary(run).splitlines()[4 + len(counts(run)) :]
+        if line
     )
     write(
         folder / "index.html",

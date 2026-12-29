@@ -60,7 +60,13 @@ def ci(args):
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
             out.write(text + "\n")
-    export(Path(args.output), run)
+    dest = Path(args.output)
+    marker = dest / ".repo-guard-output"
+    if dest.exists() and any(dest.iterdir()) and not marker.is_file():
+        raise ValueError("Choose an empty output directory for CI")
+    export(dest, run)
+    if not marker.exists():
+        marker.write_text("Generated reports only\n", encoding="utf-8")
     if args.require_reports and not run["inputs"]:
         print("No reports supplied")
         return 2

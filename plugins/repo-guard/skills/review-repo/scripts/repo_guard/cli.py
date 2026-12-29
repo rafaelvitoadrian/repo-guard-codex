@@ -8,6 +8,7 @@ from pathlib import Path
 from . import runs
 from .ci import ci
 from .inputs import delta
+from .pull import review_pr
 from .reports import counts, export, location
 
 
@@ -159,7 +160,7 @@ def parser():
         prog="repo-guard",
         description="Review existing reports offline. Run without arguments for interactive mode.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 2.0.0")
+    p.add_argument("--version", action="version", version="Repo Guard 2.0.1")
     subs = p.add_subparsers(dest="command")
     subs.add_parser("dashboard", help="interactive history and patch dashboard")
     subs.add_parser("history", help="list local runs")
@@ -173,15 +174,22 @@ def parser():
     )
     auto.add_argument("--head", default="HEAD")
     auto.add_argument("--base")
-    auto.add_argument("--reports-dir", default="reports")
-    auto.add_argument("--output", default=".repo-guard/ci")
-    auto.add_argument("--require-reports", action="store_true")
-    auto.add_argument(
-        "--strict", action="store_true", help="fail on unconfirmed locations"
+    pr = subs.add_parser("pr", help="read GitHub PR report data via gh and git fetch")
+    pr.add_argument("number", type=int)
+    pr.add_argument(
+        "--checks", type=int, default=1, help="number of checks at 60-second intervals"
     )
-    for arg in (new, auto):
+    pr.add_argument("--output", default=".repo-guard")
+    for command in (pr, auto):
+        command.add_argument("--reports-dir", default="reports")
+        command.add_argument("--require-reports", action="store_true")
+        command.add_argument(
+            "--strict", action="store_true", help="fail on unconfirmed locations"
+        )
+    auto.add_argument("--output", default=".repo-guard/ci")
+    for arg in (new, auto, pr):
         arg.add_argument(
-            "--effort", choices=EFFORTS, default="deep" if arg == auto else "standard"
+            "--effort", choices=EFFORTS, default="deep" if arg != new else "standard"
         )
     diff = subs.add_parser("compare", help="compare runs by rule, path and line")
     diff.add_argument("before")
@@ -219,6 +227,8 @@ def main():
             p.print_help()
         elif cmd in (None, "dashboard"):
             dashboard()
+        elif cmd == "pr":
+            return review_pr(args)
         elif cmd == "ci":
             return ci(args)
         elif cmd == "review":

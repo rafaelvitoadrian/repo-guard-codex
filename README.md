@@ -2,16 +2,29 @@
 
 Plugin independen untuk memetakan arsitektur, meninjau kontrol, memverifikasi temuan dari laporan yang tersedia, dan membuat patch terpisah. Tidak memuat kode atau prompt Anthropic dan tidak terhubung dengan layanan Claude Security. Tidak mencari kerentanan baru secara otomatis.
 
-## Instal dari ZIP atau clone
+## Instal langsung dari GitHub
 
-Gunakan Codex CLI dengan dukungan `codex plugin`, Git dan Python 3.9+ untuk pemeriksa patch. Ekstrak ZIP lengkap dengan folder tersembunyi. Di terminal macOS atau Linux, dari dalam folder repo-guard-codex yang berisi README ini, jalankan
+Gunakan Codex CLI dengan dukungan `codex plugin`, Git, dan Python 3.9+ untuk pemeriksa patch. Pastikan Git di perangkatmu punya akses baca ke repo privat ini. Pilih salah satu cara instalasi.
+
+```sh
+codex plugin marketplace add https://github.com/rafaelvitoadrian/repo-guard-codex.git
+codex plugin add repo-guard@rafael-tools
+```
+
+## Alternatif instalasi lokal
+
+Ekstrak ZIP lengkap dengan folder tersembunyi atau gunakan hasil clone. Di terminal macOS atau Linux, dari dalam folder repo-guard-codex yang berisi README ini, jalankan
 
 ```sh
 codex plugin marketplace add "$PWD"
 codex plugin add repo-guard@rafael-tools
 ```
 
-Pertahankan folder ini sebagai sumber marketplace. Buka sesi Codex baru di proyek yang ingin ditinjau. Pilih skill `review-repo` dari menu `$` atau sebutkan Repo Guard di prompt. Gunakan satu contoh berikut per sesi.
+Untuk instalasi lokal, pertahankan folder ini sebagai sumber marketplace.
+
+## Cara pakai
+
+Buka sesi Codex baru di proyek yang ingin ditinjau. Pilih skill `review-repo` dari menu `$` atau sebutkan Repo Guard di prompt. Gunakan satu contoh berikut per sesi.
 
 | Tujuan | Prompt |
 | --- | --- |

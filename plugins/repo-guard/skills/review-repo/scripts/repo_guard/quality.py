@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from .evidence import consensus, coverage, evidence_group
 from .inputs import digest, tree
 from .metadata import redact
 
@@ -37,12 +38,14 @@ def assess(run):
             level = "unrated"
         elif confidence == "medium":
             level = {"critical": "high", "high": "medium"}.get(level, level)
-        row["assessed_severity"] = level
+        row["assessed_severity"] = consensus(row, votes, level)
+        row["evidence_group"] = evidence_group(row, votes)
         located += present
         reviewed += distinct >= 2
         decided += agreement
-        if row.get("root_cause"):
-            groups[row["root_cause"]].append(row["id"])
+        if row["evidence_group"]:
+            groups[row["evidence_group"]].append(row["id"])
+    coverage(run)
     run["cause_groups"] = dict(groups)
     run["coverage"] = {
         "total": len(rows),

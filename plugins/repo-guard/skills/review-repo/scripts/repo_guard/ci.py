@@ -58,10 +58,36 @@ def ci(args):
         prior = snapshot(base, prefix, args.effort)
         run["delta"] = delta(prior["rows"], run["rows"])
         run["base_inputs"] = len(prior["inputs"])
+    from .metadata import deployment
+    from .tracking import track
+
+    deployment(run)
+    if args.effort != "quick":
+        from .evidence import scope
+
+        run["scope"] = scope(head, [], [], False)
     assess(run)
+    held = track(run, args, prefix, snapshot)
     blocked = gate(
         run, getattr(args, "fail_on", "off"), getattr(args, "min_confidence", "any")
     )
+    if held:
+        run["policy"]["blocked"] = sorted(set(run["policy"]["blocked"]) | set(held))
+        blocked = True
+    invalid = (args.require_reports and not run["inputs"]) or (
+        args.strict
+        and any(
+            r["location_check"] not in ("line-present", "file-present")
+            for r in run["rows"]
+        )
+    )
+    run["ci_result"] = {
+        "exit_code": 2 if invalid else 3 if blocked else 0,
+        "strict": args.strict,
+        "require_reports": args.require_reports,
+        "run_id": os.environ.get("GITHUB_RUN_ID"),
+        "workflow_sha": os.environ.get("GITHUB_WORKFLOW_SHA"),
+    }
     text = summary(run)
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

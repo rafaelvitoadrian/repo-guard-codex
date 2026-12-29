@@ -16,6 +16,9 @@ inputs:
   base:
     description: Optional comparison commit
     default: ""
+  prior-head:
+    description: Earlier PR head for unresolved entries
+    default: ""
   reports-dir:
     description: Directory in the Git tree containing only supported reports
     default: reports
@@ -42,6 +45,7 @@ runs:
         RG_THRESHOLD: ${{ inputs.fail-on }}
         RG_REPO: ${{ inputs.repository }}
         RG_HEAD: ${{ inputs.head }}
+        RG_PRIOR: ${{ inputs.prior-head }}
         RG_BASE: ${{ inputs.base }}
         RG_DIR: ${{ inputs.reports-dir }}
         RG_EFFORT: ${{ inputs.effort }}
@@ -53,6 +57,7 @@ runs:
         out=$(mktemp -d "$RUNNER_TEMP/repo-guard.XXXXXXXX")
         echo "directory=$out" >> "$GITHUB_OUTPUT"
         opts=("--min-confidence=${RG_CONFIDENCE:-any}" "--fail-on=${RG_THRESHOLD:-off}")
+        if [[ -n "${RG_PRIOR:-}" ]]; then opts+=("--prior-head=$RG_PRIOR"); fi
         if [[ -n "$RG_BASE" ]]; then opts+=("--base=$RG_BASE"); fi
         if [[ "$RG_REQUIRED" == true ]]; then opts+=(--require-reports); fi
         if [[ "$RG_STRICT" == true ]]; then opts+=(--strict); fi

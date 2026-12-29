@@ -9,13 +9,26 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import cloud
 from .inputs import digest
 
-PROVIDERS = ("codex", "openai", "anthropic", "azure")
+PROVIDERS = (
+    "codex",
+    "openai",
+    "anthropic",
+    "azure",
+    "bedrock",
+    "vertex",
+    "foundry",
+    "gateway",
+)
 
 
 def configure(args):
-    if (args.provider != "codex" or args.model is not None) and not re.fullmatch(
+    if args.provider == "bedrock":
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.:-]{0,179}", args.model or ""):
+            raise ValueError("Expected a Bedrock model ID")
+    elif (args.provider != "codex" or args.model is not None) and not re.fullmatch(
         r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}", args.model or ""
     ):
         raise ValueError("Specify --model (deployment name for Azure)")
@@ -43,9 +56,9 @@ def token_count(vote):
     return u["input_tokens"] + u["output_tokens"]
 
 
-def reserve(args, run, data):
+def reserve(args, run, data, count=3):
     # Admission estimate only. Codex has its own session overhead and output policy.
-    estimate = 3 * (len(json.dumps(data).encode()) + 1024 + args.max_output)
+    estimate = count * (len(json.dumps(data).encode()) + 1024 + args.max_output)
     usage = [token_count(v) for p in run.get("panels", []) for v in p["votes"]]
     if args.budget is not None and (
         None in usage or sum(usage) + estimate > args.budget
@@ -69,7 +82,18 @@ def account(panel):
 
 def exchange(provider, model, body, timeout):
     headers = {"Content-Type": "application/json"}
-    if provider == "anthropic":
+    if provider == "bedrock":
+        return cloud.bedrock(model, body, timeout)
+    if provider in ("gateway", "vertex"):
+        if provider == "gateway":
+            host, endpoint, token = cloud.gateway()
+        else:
+            host, endpoint, token = cloud.vertex(model)
+            body = cloud.vertex_request(body)
+        if not token:
+            raise ValueError("Missing identity")
+        headers["Authorization"] = "Bearer " + token
+    elif provider == "anthropic":
         host = "api.anthropic.com"
         endpoint = "/v1/messages"
         headers.update(
@@ -82,14 +106,19 @@ def exchange(provider, model, body, timeout):
         host = "api.openai.com"
         endpoint = "/v1/chat/completions"
         headers["Authorization"] = "Bearer " + os.environ["OPENAI_API_KEY"]
-    else:
-        resource = os.environ["AZURE_OPENAI_RESOURCE"]
+    elif provider in ("azure", "foundry"):
+        resource = os.environ[
+            "AZURE_OPENAI_RESOURCE" if provider == "azure" else "AZURE_FOUNDRY_RESOURCE"
+        ]
         if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9-]{1,62}", resource):
             raise ValueError("Invalid Azure resource")
         host = resource + ".openai.azure.com"
         endpoint = (
             "/openai/deployments/" + model + "/chat/completions?api-version=2024-10-21"
         )
+        if provider == "foundry":
+            host = resource + ".services.ai.azure.com"
+            endpoint = "/openai/v1/chat/completions"
         token = (
             subprocess.check_output(
                 [
@@ -112,6 +141,8 @@ def exchange(provider, model, body, timeout):
         if not token:
             raise ValueError("Missing Azure identity")
         headers["Authorization"] = "Bearer " + token
+    else:
+        raise ValueError("Unknown provider")
     conn = http.client.HTTPSConnection(host, timeout=timeout)
     try:
         conn.request("POST", endpoint, json.dumps(body), headers)
@@ -121,7 +152,7 @@ def exchange(provider, model, body, timeout):
         raw = response.read(1_048_577)
         if len(raw) > 1_048_576:
             raise ValueError("Response too large")
-        return raw.decode()
+        return cloud.vertex_response(raw) if provider == "vertex" else raw.decode()
     finally:
         conn.close()
 
@@ -200,4 +231,5 @@ def api_vote(args, role, prompt, options, notify):
         "usage": v["usage"],
         "evidence": redact(clean(v["evidence"], 1024)),
         "verdict": v["verdict"],
+        "severity": v.get("severity", "unknown"),
     }

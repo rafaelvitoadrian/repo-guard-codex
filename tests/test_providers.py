@@ -154,3 +154,107 @@ class Provider(unittest.TestCase):
         self.assertIn("file.py", terminal.content(data, "Map", paths, "/")[0])
         self.assertIn("reviewing", terminal.content(data, "Activity", paths)[0])
         self.assertIn("verified", terminal.content(data, "Votes", paths)[1])
+
+    def test_additional_cloud_adapters(self):
+        cfg = {
+            "REPO_GUARD_GATEWAY": "https://gateway.example.org/v1",
+            "REPO_GUARD_GATEWAY_KEY": "gateway-only",
+            "AZURE_FOUNDRY_RESOURCE": "example",
+            "GOOGLE_CLOUD_LOCATION": "us-central1",
+            "GOOGLE_CLOUD_PROJECT": "demo",
+        }
+        body = {
+            "messages": [{"content": "system"}, {"content": "text"}],
+            "max_completion_tokens": 1024,
+        }
+        with (
+            patch.dict(os.environ, cfg),
+            patch.object(broker.http.client, "HTTPSConnection") as conn,
+            patch.object(broker.subprocess, "check_output", return_value=b"oidc"),
+        ):
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b"{}"
+            broker.exchange("gateway", "demo", body, 10)
+            self.assertEqual(conn.call_args.args[0], "gateway.example.org")
+            self.assertEqual(
+                conn.return_value.request.call_args.args[1], "/v1/chat/completions"
+            )
+            self.assertEqual(
+                conn.return_value.request.call_args.args[3]["Authorization"],
+                "Bearer gateway-only",
+            )
+            broker.exchange("foundry", "demo", body, 10)
+            self.assertEqual(conn.call_args.args[0], "example.services.ai.azure.com")
+            self.assertEqual(
+                conn.return_value.request.call_args.args[3]["Authorization"],
+                "Bearer oidc",
+            )
+            response.read.return_value = json.dumps(
+                {
+                    "responseId": "vertex-session",
+                    "candidates": [
+                        {"finishReason": "STOP", "content": {"parts": [{"text": "ok"}]}}
+                    ],
+                    "usageMetadata": {"promptTokenCount": 8, "totalTokenCount": 15},
+                }
+            ).encode()
+            result = json.loads(broker.exchange("vertex", "demo", body, 10))
+            self.assertEqual(result["usage"]["completion_tokens"], 7)
+            self.assertEqual(
+                conn.call_args.args[0], "us-central1-aiplatform.googleapis.com"
+            )
+            for invalid in (
+                "http://example.com",
+                "https://user:pass@example.com",
+                "https://example.com?key=secret",
+            ):
+                os.environ["REPO_GUARD_GATEWAY"] = invalid
+                with self.assertRaises(ValueError):
+                    broker.exchange("gateway", "demo", body, 10)
+
+    def test_bedrock_contract(self):
+        from unittest.mock import MagicMock
+
+        sdk = MagicMock()
+        client = sdk.session.Session.return_value.client.return_value
+        client.converse.return_value = {
+            "stopReason": "end_turn",
+            "output": {"message": {"content": [{"text": "ok"}]}},
+            "usage": {"inputTokens": 8, "outputTokens": 4},
+            "ResponseMetadata": {"RequestId": "aws-id"},
+        }
+        with patch.dict(sys.modules, {"boto3": sdk, "botocore.config": MagicMock()}):
+            body = {
+                "messages": [{"content": "system"}, {"content": "test"}],
+                "max_completion_tokens": 512,
+            }
+            result = json.loads(broker.exchange("bedrock", "example:0", body, 10))
+            self.assertEqual(result["id"], "aws-id")
+            self.assertEqual(result["usage"]["completion_tokens"], 4)
+            self.assertEqual(client.converse.call_args.kwargs["modelId"], "example:0")
+
+    def test_live_map_and_consolidation(self):
+        from repo_guard.evidence import evidence_group
+
+        row = {"status": "verified", "rule": "retention", "path": "sample.py"}
+        votes = [
+            {"evidence": "same policy duration in fixture"},
+            {"evidence": "supported by policy document"},
+        ]
+        self.assertEqual(
+            evidence_group(row, votes),
+            evidence_group(dict(row, path="other.py"), votes[::-1]),
+        )
+        self.assertIsNone(evidence_group(row, votes[:1]))
+        data = {
+            "rows": [row],
+            "panels": [
+                {
+                    "component": "/",
+                    "result": "running",
+                    "votes": [{"actor": "triage", "state": "reviewing"}],
+                }
+            ],
+        }
+        self.assertIn("triage", terminal.content(data, "Map", {"/": ["sample.py"]})[0])

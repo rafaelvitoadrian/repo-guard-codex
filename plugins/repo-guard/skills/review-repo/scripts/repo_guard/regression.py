@@ -20,6 +20,20 @@ def regress(args):
     if runs.bundle_status(run) in {"none", "stale"}:
         raise ValueError("Validate the bundle first")
     patch = run["patch"]
+    if args.isolated:
+        from .sandbox import check
+
+        check()
+    parts = sorted(n for n in patch["files"] if n.startswith("SEC-"))
+    status = 0
+    if args.each:
+        for i in range(len(parts)):
+            status = max(status, execute(run, args, parts[: i + 1]))
+    return max(status, execute(run, args, []))
+
+
+def execute(run, args, parts):
+    patch = run["patch"]
     name = "ALL_SECURITY_FIXES.patch"
     raw = local(runs.folder(run["id"]) / "patches" / name)
     if digest(raw) != patch["files"][name]:
@@ -27,6 +41,9 @@ def regress(args):
     command = digest(json.dumps(args.argv).encode())
     result = {
         "command": command,
+        "part": parts[-1] if parts else name,
+        "isolated": args.isolated,
+        "check_behavior": args.behavior,
         "sha256": digest(raw),
         "before": None,
         "after": None,
@@ -69,29 +86,67 @@ def regress(args):
             subprocess.run(
                 ["git", "remote", "remove", "origin"], env=env, cwd=cwd, check=True
             )
-            if stage == "after":
+            apply = parts if stage == "after" else parts[:-1]
+            if not parts and stage == "after":
+                apply = [name]
+            for filename in apply:
+                diff = local(runs.folder(run["id"]) / "patches" / filename)
+                if digest(diff) != patch["files"][filename]:
+                    raise ValueError("Stale patch")
                 subprocess.run(
-                    ["git", "apply", "-"], input=raw, env=env, cwd=cwd, check=True
+                    ["git", "apply", "-"], input=diff, env=env, cwd=cwd, check=True
                 )
+            cmd = args.argv
+            if args.trace_python and stage == "after":
+                from .trace_lines import counts, instrument
+
+                cmd, trace = instrument(args, cwd, diff)
+            if args.isolated:
+                import shutil
+
+                from .sandbox import sandbox
+
+                shutil.rmtree(cwd / ".git")
+                cmd = sandbox(cwd) + cmd
             try:
-                status = subprocess.run(
-                    args.argv,
-                    env=env,
-                    cwd=cwd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=args.timeout,
-                    check=False,
-                ).returncode
+                with tempfile.TemporaryFile() as output:
+                    result_proc = subprocess.run(
+                        cmd,
+                        env=env,
+                        cwd=cwd,
+                        stdin=subprocess.DEVNULL,
+                        stdout=output if args.behavior else subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=args.timeout,
+                        check=False,
+                    )
+                    status = result_proc.returncode
+                    if args.behavior:
+                        import hashlib
+
+                        output.seek(0)
+                        h = hashlib.sha256()
+                        for chunk in iter(lambda: output.read(65536), b""):
+                            h.update(chunk)
+                        result[stage + "_output"] = h.hexdigest()
             except subprocess.TimeoutExpired:
                 status = "timeout"
             print(stage, status, flush=True)
             result[stage] = status
+            if args.trace_python and stage == "after":
+                result["line_coverage"] = counts(trace)
+            if args.behavior and stage == "after":
+                result["behavior"] = (
+                    "same"
+                    if result["before"] == status == 0
+                    and result.get("before_output") == result.get("after_output")
+                    else "changed"
+                )
             result["elapsed_seconds"] = round(time.time() - result["started"], 3)
             runs.checkpoint(run)
     if (
         result["after"] != 0
+        or result.get("behavior") == "changed"
         or result["before"] == "timeout"
         or runs.bundle_status(run) == "stale"
     ):

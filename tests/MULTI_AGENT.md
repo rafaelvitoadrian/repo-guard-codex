@@ -48,4 +48,4 @@ Tiga agen terpisah digunakan untuk menguji tahapan ini. Koordinator memasukkan d
 
 Untuk mengulangi, cocokkan ID dari sesi dengan `repo-guard history`, lalu jalankan `repo-guard show ID`, `repo-guard patches ID`, dan `git diff --exit-code`. Jangan menganggap verifikasi independen berhasil jika host tidak tersedia untuk tiga agen berbeda.
 
-Pada v4, uji tiga agen dalam sesi ini belum mencukupi untuk menerima paket. Perintah `patches --mark accepted` memerlukan panel patch tersendiri dengan tiga suara setuju untuk revisi, file, dan riwayat tes yang sama. Lihat [prosedur v4](../README.md#tes-regresi-dan-persetujuan-patch).
+Sejak v4, uji tiga agen dalam sesi ini belum mencukupi untuk menerima paket. Perintah `patches --mark accepted` memerlukan panel patch tersendiri dengan tiga suara setuju untuk revisi, file, dan riwayat tes yang sama. Lihat [prosedur persetujuan patch](../README.md#tes-regresi-dan-persetujuan-patch).

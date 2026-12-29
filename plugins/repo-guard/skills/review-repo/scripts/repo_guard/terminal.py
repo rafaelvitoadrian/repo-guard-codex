@@ -25,9 +25,22 @@ def content(run, page, paths, selected=None):
         lines = []
         for name, deps in run.get("context", {}).get("components", {}).items():
             lines.append("  " + name + " → " + (", ".join(deps) or "—"))
+        active = {}
+        for panel in panels:
+            name = panel.get("component")
+            if name:
+                active[name] = (
+                    [
+                        v["actor"]
+                        for v in panel["votes"]
+                        if v.get("state") not in ("done", "failed")
+                    ]
+                    if panel["result"] == "running"
+                    else []
+                )
         largest = max((len(group) for group in paths.values()), default=1)
         return [
-            f"{d:<23} {'█' * max(1, int(16 * len(group) / largest)):<16} {len(group):5} files   {sum(counts[p] for p in group):4} findings"
+            f"{d:<23} {(' • ' + ', '.join(active[d])) if active.get(d) else ''} {'█' * max(1, int(16 * len(group) / largest)):<16} {len(group):5} files   {sum(counts[p] for p in group):4} findings"
             for d, group in paths.items()
         ] + lines
     if page == "Votes":
@@ -39,7 +52,7 @@ def content(run, page, paths, selected=None):
             for v in p["votes"]:
                 u = v.get("usage") or {}
                 lines.append(
-                    f"  {v['actor']:<22} {v['state']:<12} {v.get('verdict', '—'):<13} in {u.get('input_tokens', '?')} out {u.get('output_tokens', '?')}"
+                    f"  {v['actor']:<22} {v['state']:<12} {v.get('verdict', '—'):<13} {v.get('severity', '—')} in {u.get('input_tokens', '?')} out {u.get('output_tokens', '?')}"
                 )
                 if v.get("evidence"):
                     lines.append("    " + v["evidence"])

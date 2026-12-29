@@ -72,6 +72,10 @@ def summary(run):
         parts.append(
             f"Verifikasi ulang · {len(check['matched'])} cocok · {pending} menunggu · {len(check['absent'])} tidak muncul"
         )
+    if run.get("tracking"):
+        parts.append(
+            f"Riwayat PR · {len(run['tracking']['held'])} dipertahankan · {len(run['tracking']['changed_requires_review'])} perlu diperiksa lagi"
+        )
     if run.get("policy"):
         parts.append(
             f"Policy {run['policy']['threshold']} / {run['policy'].get('minimum', 'any')} · {len(run['policy']['blocked'])} entri melewati batas"
@@ -110,6 +114,8 @@ def export(folder, run):
         "Status",
         "Jumlah",
         "File berubah",
+        "CVSS 4.0",
+        "Severity reviewer",
         "Deployment",
         "Rigor",
         "Keyakinan review",
@@ -126,6 +132,8 @@ def export(folder, run):
             r["status"],
             r["count"],
             {True: "ya", False: "tidak", None: "—"}[r["changed"]],
+            (r.get("cvss4") or {}).get("score", "—"),
+            ", ".join(r.get("reviewer_severities", [])) or "—",
             r.get("deployment", "unknown"),
             r.get("rigor", "—"),
             r.get("confidence", "—"),
@@ -142,6 +150,8 @@ def export(folder, run):
         ptext = "Belum ada paket patch"
     lines = [
         summary(run),
+        "[Triase](TRIAGE.md) · [Cakupan](COVERAGE.md) · [Prasyarat](PRECONDITIONS.md) · [Usulan patch](PATCH_STATUS.md) · [Audit](audit.json)",
+        "",
         ptext,
         "",
         "| " + " | ".join(fields) + " |",
@@ -168,6 +178,9 @@ def export(folder, run):
         ]
     if evidence:
         lines += ["", "## Catatan verifikasi", ""] + ["- " + md(x) for x in evidence]
+    from .artifacts import extra_reports
+
+    extra_reports(folder, run, write, save, md)
     save(folder / "results.sarif", sarif(run))
     write(
         folder / "findings.jsonl",
@@ -234,6 +247,18 @@ def patch_notes(folder, run):
             f"Status {row['status']} · keyakinan {row.get('confidence', '—')}",
             "",
         ]
+        for test in patch.get("regressions", []):
+            if test.get("part") == name:
+                coverage = test.get("line_coverage", {})
+                if coverage.get("status") == "measured":
+                    detail.append(
+                        f"Baris tambahan yang dijalankan · {coverage['executed']}/{coverage['added']}"
+                    )
+                else:
+                    detail.append("Cakupan baris belum diukur")
+                detail.append(
+                    f"Tes setelah bagian ini · {test['after']} · perubahan output {test.get('behavior', 'tidak diukur')}"
+                )
         detail.extend("- " + md(v["evidence"]) for v in row.get("reviews", []))
         detail += [
             "",

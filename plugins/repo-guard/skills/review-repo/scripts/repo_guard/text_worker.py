@@ -8,7 +8,7 @@ def process(operation, spec):
     anthropic = spec["provider"] == "anthropic"
     if operation == "request":
         instruction = (
-            'Return exactly one JSON object with keys "verdict" and "evidence" (a short single-line string). Allowed verdicts: '
+            'Return exactly one JSON object with keys "verdict", "severity" (unknown, info, low, medium, high or critical) and "evidence" (a short single-line string). Allowed verdicts: '
             + json.dumps(spec["options"])
         )
         body = {"messages": [{"role": "user", "content": spec["prompt"]}]}
@@ -49,13 +49,16 @@ def process(operation, spec):
         }
     vote = json.loads(answer)
     if (
-        not doc["id"]
+        vote.get("severity", "unknown")
+        not in ("unknown", "info", "low", "medium", "high", "critical")
+        or not doc["id"]
         or vote["verdict"] not in spec["options"]
         or any(type(n) is not int or not 0 <= n < 10**9 for n in usage.values())
     ):
         raise ValueError("Invalid vote")
     return {
         "id": doc["id"],
+        "severity": vote.get("severity", "unknown"),
         "verdict": vote["verdict"],
         "evidence": vote["evidence"],
         "usage": usage,

@@ -117,6 +117,7 @@ def records(data):
                     )
                     if item.get("partialFingerprints", {}).get("repoGuard/v1")
                     else item.get("level", "warning"),
+                    "cvss_vector": item.get("properties", {}).get("cvss_vector"),
                     "root_cause": item.get("properties", {}).get("root_cause"),
                     "source_confidence": item.get("properties", {}).get(
                         "source_confidence"
@@ -147,6 +148,9 @@ def parse(data, source):
             level = clean(r.get("severity", "unknown")).lower()
             if level not in LEVELS:
                 raise ValueError("Unsupported severity")
+            from .evidence import cvss4
+
+            metric = cvss4(r.get("cvss_vector"))
             confidence = r.get("source_confidence", r.get("confidence")) or "unknown"
             if confidence not in ("low", "medium", "high"):
                 confidence = "unknown"
@@ -172,6 +176,7 @@ def parse(data, source):
                     "line": line,
                     "severity": LEVELS[level],
                     "root_cause": cause or None,
+                    "cvss4": metric,
                     "source_confidence": confidence,
                     "sources": [source],
                     "count": 1,

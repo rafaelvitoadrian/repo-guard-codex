@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import evidence
 from .inputs import MAX_ROWS, clean, commit, digest, git, inspect, local, merge, parse
 from .metadata import deployment, fingerprints, redact
 from .patches import check
@@ -86,7 +87,7 @@ def public(run):
     return dict(run, inputs=[i["digest"] for i in run["inputs"]])
 
 
-def start(paths, ref, base, effort, pause=None):
+def start(paths, ref, base, effort, pause=None, options=None):
     if len(paths) > 100:
         raise ValueError("Max 100 reports")
     key = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ-") + secrets.token_hex(
@@ -112,6 +113,18 @@ def start(paths, ref, base, effort, pause=None):
     }
     if effort != "quick":
         run["discovery"] = discover(run["rev"])
+        run["scope"] = evidence.scope(
+            run["rev"],
+            getattr(options, "scope", []),
+            getattr(options, "doc", []),
+            getattr(options, "choose", False),
+        )
+    elif any(getattr(options, k, None) for k in ("scope", "doc", "choose", "revisit")):
+        raise ValueError("Scope, context and revisit require standard or deep")
+    if getattr(options, "revisit", None):
+        run["revisit"] = read(options.revisit)["id"]
+    if getattr(options, "command", None) == "triage":
+        run["triage"] = True
     ctx = root() / "context.json"
     if ctx.is_file():
         from .metadata import context
@@ -144,6 +157,11 @@ def resume(key, pause=None):
             return run
     if run["stage"] == "import":
         run["rows"] = merge(fingerprints(run["rows"], run["rev"], run["effort"]))
+        if run.get("revisit"):
+            evidence.revisit(run, read(run["revisit"]))
+            if len(run["rows"]) > MAX_ROWS:
+                raise ValueError("Too many entries")
+        evidence.filter_rows(run)
         deployment(run)
         run["stage"] = "locations"
         checkpoint(run)
@@ -151,7 +169,9 @@ def resume(key, pause=None):
             return run
     if run["stage"] == "locations":
         inspect(run["rows"], run["rev"], run["effort"], run["base"])
-        for item in entries():
+        if run.get("revisit"):
+            recheck(run, read(run["revisit"]))
+        for item in [] if run.get("revisit") else entries():
             if item.parent.name >= run["id"]:
                 continue
             prior = json.loads(item.read_text(encoding="utf-8"))
@@ -159,6 +179,8 @@ def resume(key, pause=None):
                 prior["stage"] == "complete"
                 and prior["base"] == run["base"]
                 and prior["effort"] == run["effort"]
+                and prior.get("scope", {}).get("folders", [])
+                == run.get("scope", {}).get("folders", [])
                 and {i["path"] for i in prior["inputs"]}
                 == {i["path"] for i in run["inputs"]}
             ):
@@ -198,6 +220,7 @@ def decide(key, path):
             votes.append(
                 {
                     "actor": clean(v["actor"], 80),
+                    "severity": evidence.rating(v.get("severity", "unknown")),
                     "verdict": v["verdict"],
                     "evidence": clean(v["evidence"], 1024),
                 }
@@ -284,13 +307,22 @@ def bundle_status(run):
     return p["state"] + " / " + p["decision"]
 
 
-def mark(key, choice):
+def mark(key, choice, reason=None):
     run = read(key)
     if bundle_status(run) in {"none", "stale"}:
         raise ValueError("No valid patch set")
     if choice == "accepted":
         require_approval(run)
     run["patch"]["decision"] = choice
+    run["patch"]["reason"] = (
+        redact(clean(reason, 512))
+        if reason
+        else (
+            "Ditolak oleh pengguna. Alasan tidak diberikan."
+            if choice == "rejected"
+            else None
+        )
+    )
     checkpoint(run)
     return run
 
@@ -312,7 +344,9 @@ def require_approval(run):
     ):
         raise ValueError("Three independent approvals required for this exact bundle")
     latest = {
-        t["command"]: t["after"] if type(t["before"]) is int else None
+        (t["command"], t.get("part"), t.get("check_behavior")): t["after"]
+        if type(t["before"]) is int and t.get("behavior") != "changed"
+        else None
         for t in p.get("regressions", [])
     }
     if any(status != 0 for status in latest.values()):

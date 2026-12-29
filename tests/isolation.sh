@@ -31,3 +31,60 @@ spec["raw"]=json.dumps({"id":"test","usage":{"prompt_tokens":33,"completion_toke
 assert transform("response",spec,True)["verdict"]=="verified"
 print("PASS: sandboxed API request and response workers")
 PY
+python3 -IB - "$(dirname "$cli")" <<'PY'
+from argparse import Namespace
+from unittest.mock import patch
+from pathlib import Path
+import json,subprocess,sys
+sys.path.insert(0,sys.argv[1])
+from repo_guard import sandbox,broker,panel,runs
+sandbox.check()
+args=Namespace(provider="openai",model="demo",timeout=15,max_output=512,isolated=True)
+def respond(provider,model,body,timeout):
+    assert "tools" not in body and 'demo-policy' in body["messages"][1]["content"]
+    return json.dumps({"id":"example","usage":{"prompt_tokens":33,"completion_tokens":8},"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"verdict":"verified","evidence":"policy match","severity":"low"})}}]})
+with patch.object(broker,"exchange",side_effect=respond) as api:
+    vote=panel.worker("triage","finding",{"rule":"demo-policy"},args,lambda _:None)
+    assert vote["state"]=="done" and vote["severity"]=="low"
+    api.assert_called_once()
+print("PASS: full offline agent with mock HTTPS broker")
+cli=str(Path(sys.argv[1])/"guard.py")
+def guard(*args):
+    subprocess.run([sys.executable,"-IB",cli,*args],check=True)
+subprocess.run(["git","restore","reports/sample.json"],check=True)
+guard("triage","reports")
+r=runs.read("latest")
+fid=r["rows"][0]["id"]
+vote={"actor":"fixture-one","evidence":"synthetic test","verdict":"verified"}
+Path("votes").write_text(json.dumps({"revision":r["rev"],"run":r["id"],"decisions":[{"id":fid,"triage":vote,"verifier":dict(vote,actor="fixture-two")}]}))
+guard("decide","latest","votes")
+Path(fid+".txt").write_text(Path("sample.py").read_text().replace("30","7"))
+guard("suggest-patches","latest","--edits",".")
+guard("regress","--each","--isolated","latest","--","python3","-c","import sample,os;assert not os.path.exists('.git');assert sample.retention_days()==7")
+assert [(t["before"],t["after"]) for t in runs.read("latest")["patch"]["regressions"]]==[(1,0),(1,0)]
+print("PASS: isolated per-patch and bundle tests")
+PY
+mv test_policy.py.in test_policy.py
+# The committed fixture uses a template. Build a private baseline with a runnable module.
+git add test_policy.py
+git -c user.name=Demo -c user.email=demo@example.org commit -qm tests
+python3 -IB - "$(dirname "$cli")" <<'PY'
+from pathlib import Path
+import json,sys,subprocess
+sys.path.insert(0,sys.argv[1])
+from repo_guard import runs
+cli=str(Path(sys.argv[1])/"guard.py")
+def guard(*args):
+    subprocess.run([sys.executable,"-IB",cli,*args],check=True)
+guard("triage","reports")
+run=runs.read("latest")
+doc=json.loads(Path("votes").read_text())
+doc.update(run=run["id"],revision=run["rev"])
+Path("votes").write_text(json.dumps(doc))
+guard("decide","latest","votes")
+guard("suggest-patches","latest","--edits",".")
+guard("regress","--each","--isolated","--trace-python","latest","--","python3","-m","unittest","test_policy")
+for test in runs.read("latest")["patch"]["regressions"]:
+    assert test["line_coverage"]=={"added":1,"executed":1,"status":"measured"},test
+print("PASS: measured added lines per patch and combined")
+PY

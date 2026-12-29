@@ -173,6 +173,16 @@ def sarif(run):
                 },
             },
         }
+        if row.get("cvss4"):
+            result["properties"]["cvss_vector"] = row["cvss4"]["vector"]
+        if row["status"] == "unsupported" and len(row.get("reviews", [])) >= 2:
+            result["suppressions"] = [
+                {
+                    "kind": "external",
+                    "status": "accepted",
+                    "justification": "Independent reviewers did not support this report.",
+                }
+            ]
         if row["path"]:
             physical = {"artifactLocation": {"uri": quote(row["path"])}}
             if row["line"]:
@@ -184,7 +194,7 @@ def sarif(run):
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [
             {
-                "tool": {"driver": {"name": "Repo Guard", "version": "4.0.0"}},
+                "tool": {"driver": {"name": "Repo Guard", "version": "5.0.0"}},
                 "results": results,
             }
         ],

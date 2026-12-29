@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import runs
+from . import evidence, operations, proposals, runs
 from .broker import PROVIDERS
 from .ci import ci
 from .inputs import delta
@@ -91,7 +91,7 @@ def dashboard():
                 print("\033[2J\033[H\033[1;36m◆ REPO GUARD\033[0m    Laporan lokal\n")
             ids = history()
             choice = input(
-                "\n[Nomor] Detail   [n] Baru   [d] Bandingkan   [q] Keluar > "
+                "\n[Nomor] Detail   [n] Baru   [t] Triage   [s] Suggest Patches   [d] Bandingkan   [q] Keluar > "
             ).strip()
 
             def select(s, ids=ids):
@@ -101,7 +101,17 @@ def dashboard():
 
             if choice == "q":
                 return
-            if choice == "n":
+            if choice == "t":
+                path = input("File atau folder laporan > ").strip()
+                key = runs.start(evidence.triage_paths([path]), "HEAD", None, "deep")[
+                    "id"
+                ]
+            elif choice == "s":
+                key = select(input("Nomor review > "))
+                edits = input("Direktori ID.txt (Enter untuk daftar) > ").strip()
+                with runs.writer(key):
+                    proposals.suggest(argparse.Namespace(run=key, edits=edits))
+            elif choice == "n":
                 path = input("File SARIF / JSON > ").strip()
                 effort = (
                     input("quick / standard / deep [standard] > ").strip() or "standard"
@@ -177,28 +187,48 @@ def parser():
         prog="repo-guard",
         description="Review supplied reports. Model calls require panel or batch with --send. GitHub access requires pr.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 4.0.0")
+    p.add_argument("--version", action="version", version="Repo Guard 5.0.0")
     subs = p.add_subparsers(dest="command")
     team = subs.add_parser("panel", help="preview or run three independent reviews")
     team.add_argument("run")
     team.add_argument("target", help="finding ID or patch")
-    team.add_argument("--evidence", required=True)
+    team.add_argument("--evidence")
     bulk = subs.add_parser(
         "batch", help="review pending findings with supplied ID.txt evidence"
     )
     bulk.add_argument("run")
-    bulk.add_argument("--evidence-dir", required=True)
+    bulk.add_argument("--evidence-dir")
     bulk.add_argument(
         "--recheck", action="store_true", help="previously verified matches only"
     )
-    for cmd in (team, bulk):
+    repeat = subs.add_parser(
+        "reverify",
+        help="import the current reports and recheck matched and unchanged prior findings",
+    )
+    repeat.add_argument("revisit", metavar="PRIOR_RUN")
+    repeat.add_argument("reports", nargs="+")
+    repeat.add_argument("--ref", default="HEAD")
+    repeat.add_argument("--evidence-dir")
+    repeat.add_argument("--doc", action="append", default=[])
+    repeat.add_argument("--scope", action="append", default=[])
+    for cmd in (team, bulk, repeat):
+        cmd.add_argument(
+            "--source",
+            action="store_true",
+            help="include reported source lines from this revision",
+        )
+        cmd.add_argument(
+            "--resume-agents",
+            action="store_true",
+            help="reuse completed responses for identical requests",
+        )
         cmd.add_argument("--send", action="store_true")
         cmd.add_argument("--provider", choices=PROVIDERS, default="codex")
         cmd.add_argument("--model")
         cmd.add_argument(
             "--isolated",
             action="store_true",
-            help="isolate API text workers using Linux bubblewrap",
+            help="isolate API reviewer processes using Linux bubblewrap",
         )
         cmd.add_argument("--timeout", type=int, default=180)
         cmd.add_argument("--budget", type=int, help="run-level token admission budget")
@@ -218,6 +248,10 @@ def parser():
         "regress", help="execute trusted tests in disposable checkouts"
     )
     reg.add_argument("--timeout", type=int, default=300)
+    reg.add_argument("--trace-python", action="store_true")
+    reg.add_argument("--each", action="store_true")
+    reg.add_argument("--isolated", action="store_true")
+    reg.add_argument("--behavior", action="store_true")
     reg.add_argument("run")
     reg.add_argument("argv", nargs=argparse.REMAINDER)
     for name in ("interview", "discover"):
@@ -246,10 +280,44 @@ def parser():
     dash.add_argument("--menu", action="store_true", help="open classic review menu")
     subs.add_parser("history", help="list local runs")
     new = subs.add_parser("review", help="import existing SARIF/JSON reports")
-    new.add_argument("reports", nargs="+")
-    new.add_argument("--ref", default="HEAD")
-    new.add_argument("--base", help="mark files changed since this commit")
-    new.add_argument("--pause-after", choices=("file", "import", "locations"))
+    triage = subs.add_parser(
+        "triage",
+        help="prioritize existing JSON or SARIF reports and report directories",
+    )
+    for item in (new, triage):
+        item.add_argument("reports", nargs="+")
+        item.add_argument("--ref", default="HEAD")
+        item.add_argument("--base")
+        item.add_argument("--pause-after", choices=("file", "import", "locations"))
+        item.add_argument("--choose", action="store_true")
+        item.add_argument("--doc", action="append", default=[])
+        item.add_argument("--scope", action="append", default=[])
+        item.add_argument("--revisit", metavar="PRIOR_RUN")
+    prop = subs.add_parser(
+        "suggest-patches",
+        help="prepare a checked series from reviewed ID.txt replacements",
+    )
+    prop.add_argument("run")
+    prop.add_argument("--edits")
+    suggest = subs.add_parser(
+        "suggest-pr", help="preview accepted single-line changes for a pull request"
+    )
+    suggest.add_argument("run")
+    suggest.add_argument("number", type=int)
+    suggest.add_argument("--publish", action="store_true")
+    sub = subs.add_parser("doctor", help="check prerequisites")
+    sub.add_argument("--sandbox", action="store_true")
+    sub = subs.add_parser(
+        "install-cli", help="install a managed launcher from the plugin"
+    )
+    sub.add_argument("--bin-dir", default="~/.local/bin")
+    sub = subs.add_parser("session", help="emit compact dashboard events for Codex")
+    sub.add_argument("run", nargs="?", default="latest")
+    sub.add_argument("--follow", action="store_true")
+    sub.add_argument("--seconds", type=int, default=15)
+    sub = subs.add_parser("hosted", help="read GitHub Code Scanning alerts via gh")
+    sub.add_argument("--latest-commit")
+    sub.add_argument("--import-report", action="store_true")
     auto = subs.add_parser(
         "ci", help="validate committed reports, optionally compare two Git trees"
     )
@@ -284,7 +352,8 @@ def parser():
             "--strict", action="store_true", help="fail on unconfirmed locations"
         )
     auto.add_argument("--output", default=".repo-guard/ci")
-    for arg in (new, auto, pr):
+    auto.add_argument("--prior-head")
+    for arg in (new, triage, auto, pr):
         arg.add_argument(
             "--effort", choices=EFFORTS, default="deep" if arg != new else "standard"
         )
@@ -311,6 +380,7 @@ def parser():
             )
             g.add_argument("--check", metavar="DIRECTORY")
             g.add_argument("--mark", choices=CHOICES)
+            arg.add_argument("--reason")
             arg.add_argument("--ids", nargs="+", help="verified IDs in patch order")
     return p
 
@@ -320,7 +390,16 @@ def main():
     args = p.parse_args()
     cmd = args.command
     try:
-        if cmd in ("panel", "batch", "regress", "decide", "resume", "patches"):
+        if cmd in (
+            "panel",
+            "batch",
+            "regress",
+            "decide",
+            "resume",
+            "patches",
+            "suggest-patches",
+            "suggest-pr",
+        ):
             with runs.writer(args.run) as key:
                 args.run = key
                 return dispatch(p, args)
@@ -389,10 +468,37 @@ def dispatch(p, args):
         return review_pr(args)
     elif cmd == "ci":
         return isolate(args) if args.isolated else ci(args)
-    elif cmd == "review":
-        show(
-            runs.start(args.reports, args.ref, args.base, args.effort, args.pause_after)
+    elif cmd == "reverify":
+        if not args.source and not args.evidence_dir:
+            raise ValueError("Supply --source or --evidence-dir")
+        current = runs.start(
+            evidence.triage_paths(args.reports), args.ref, None, "deep", options=args
         )
+        show(current)
+        if not any(r.get("recheck", {}).get("pending") for r in current["rows"]):
+            print("No matching prior findings to recheck")
+            return 0
+        args.recheck = True
+        with runs.writer(current["id"]) as key:
+            args.run = key
+            return batch(args)
+    elif cmd in ("review", "triage"):
+        paths = evidence.triage_paths(args.reports) if cmd == "triage" else args.reports
+        show(
+            runs.start(paths, args.ref, args.base, args.effort, args.pause_after, args)
+        )
+    elif cmd == "suggest-patches":
+        return proposals.suggest(args)
+    elif cmd == "suggest-pr":
+        return proposals.suggest_pr(args)
+    elif cmd == "doctor":
+        return operations.doctor(args)
+    elif cmd == "install-cli":
+        return operations.install(args)
+    elif cmd == "session":
+        return operations.session(args)
+    elif cmd == "hosted":
+        return operations.hosted(args)
     elif cmd == "resume":
         show(runs.resume(args.run))
     elif cmd == "history":
@@ -429,7 +535,7 @@ def dispatch(p, args):
         if args.check:
             run = runs.attach(args.run, args.check, args.ids)
         elif args.mark:
-            run = runs.mark(args.run, args.mark)
+            run = runs.mark(args.run, args.mark, args.reason)
         else:
             run = runs.read(args.run)
         patches(run)

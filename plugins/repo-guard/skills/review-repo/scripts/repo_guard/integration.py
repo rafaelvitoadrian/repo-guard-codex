@@ -81,31 +81,35 @@ def comments(run, number, publish):
             break
     print("Inline PR:", len(planned), "publishing" if publish else "preview")
     if publish and planned:
-        endpoint = "repos/{owner}/{repo}/pulls/" + str(number)
-
-        def gh(*args, payload=None):
-            return subprocess.check_output(["gh", "api", *args], input=payload)
-
-        head = gh(endpoint, "--jq", ".head.sha").decode().strip()
-        if head != run["rev"]:
-            raise ValueError("PR changed during review")
-        existing = gh(
-            "--paginate", endpoint + "/comments?per_page=100", "--jq", ".[].body"
-        ).decode()
-        pending = [
-            item for item in planned if item["body"].splitlines()[-1] not in existing
-        ]
-        if pending:
-            payload = {"commit_id": head, "event": "COMMENT", "comments": pending}
-            gh(
-                endpoint + "/reviews",
-                "--method",
-                "POST",
-                "--input",
-                "-",
-                payload=json.dumps(payload).encode(),
-            )
+        publish_comments(run, number, planned)
     return planned
+
+
+def publish_comments(run, number, planned):
+    endpoint = "repos/{owner}/{repo}/pulls/" + str(number)
+
+    def gh(*args, payload=None):
+        return subprocess.check_output(["gh", "api", *args], input=payload)
+
+    head = gh(endpoint, "--jq", ".head.sha").decode().strip()
+    if head != run["rev"]:
+        raise ValueError("PR changed during review")
+    existing = gh(
+        "--paginate", endpoint + "/comments?per_page=100", "--jq", ".[].body"
+    ).decode()
+    pending = [
+        item for item in planned if item["body"].splitlines()[-1] not in existing
+    ]
+    if pending:
+        payload = {"commit_id": head, "event": "COMMENT", "comments": pending}
+        gh(
+            endpoint + "/reviews",
+            "--method",
+            "POST",
+            "--input",
+            "-",
+            payload=json.dumps(payload).encode(),
+        )
 
 
 def isolate(args):
@@ -192,6 +196,8 @@ raise SystemExit(main())"""
         ]
         if base:
             cmd += ["--base", base]
+        if args.prior_head:
+            cmd += ["--prior-head", commit(args.prior_head)]
         if args.strict:
             cmd.append("--strict")
         if args.require_reports:
@@ -208,6 +214,11 @@ raise SystemExit(main())"""
             "findings.jsonl",
             "results.sarif",
             ".gitignore",
+            "PRECONDITIONS.md",
+            "COVERAGE.md",
+            "PATCH_STATUS.md",
+            "TRIAGE.md",
+            "audit.json",
         ):
             src = Path(tmp) / name
             if src.is_symlink() or not src.is_file():

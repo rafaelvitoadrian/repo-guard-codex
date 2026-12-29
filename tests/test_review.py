@@ -151,7 +151,12 @@ class Review(unittest.TestCase):
             self.assertNotIn("SUPERPRIVATE", f.read_text())
             if f.name == ".gitignore":
                 self.assertEqual(f.read_text(), "*\n")
-            else:
+            elif f.name not in {
+                "COVERAGE.md",
+                "PATCH_STATUS.md",
+                "PRECONDITIONS.md",
+                "audit.json",
+            }:
                 self.assertIn("REDACTED", f.read_text())
 
     def test_panel_sessions(self):
@@ -330,6 +335,11 @@ else:
                 "findings.jsonl",
                 "results.sarif",
                 ".gitignore",
+                "PRECONDITIONS.md",
+                "TRIAGE.md",
+                "COVERAGE.md",
+                "PATCH_STATUS.md",
+                "audit.json",
             },
         )
         self.assertIn("&lt;script&gt;", (out / "index.html").read_text())
@@ -576,6 +586,253 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":13,"output_tok
             code=2,
         )
         self.assertNotIn("SECRET-CANARY", self.cli("context"))
+
+    def test_5_triage_context(self):
+        self.cli("triage", "reports", "--choose", data="1\n1\n")
+        self.assertEqual(self.state()["scope"]["folders"], ["/"])
+        fid = self.row()["id"]
+        (self.repo / "sample.py").write_text("not the reviewed revision")
+        out = self.cli("panel", "latest", fid, "--source")
+        self.assertIn("return 30", out)
+        self.assertNotIn("not the reviewed revision", out)
+        self.assertIn("POLICY.md", out)
+        self.assertNotIn("panels", self.state())
+        self.assertEqual(json.loads(self.cli("session"))["coverage"]["total"], 1)
+        self.cli("triage", "reports", "--scope", "reports")
+        self.assertFalse(self.state()["rows"])
+        self.assertIn(
+            "outside selected scope",
+            (self.latest().parent / "report/COVERAGE.md").read_text(),
+        )
+        self.cli("review", REPORT, "--doc", "../oops", code=2)
+
+    def test_5_revisit(self):
+        self.cli("triage", REPORT)
+        self.votes()
+        fid = self.row()["id"]
+        self.report.write_text("[]")
+        self.commit()
+        self.cli("triage", REPORT, "--revisit", "latest")
+        self.assertEqual(self.state()["restored_ids"], [fid])
+        self.assertEqual(self.row()["status"], "needs-review")
+        self.assertTrue(self.row()["recheck"]["pending"])
+        preview = self.cli(
+            "batch",
+            "latest",
+            "--source",
+            "--recheck",
+            "--input-rate",
+            "1",
+            "--output-rate",
+            "4",
+        )
+        self.assertIn("ETA unknown", preview)
+        self.assertNotIn("USD unknown", preview)
+
+    def test_5_ratings_and_suppression(self):
+        vector = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+        self.report.write_text(
+            json.dumps(
+                [
+                    {
+                        "rule": "demo",
+                        "path": "sample.py",
+                        "line": 3,
+                        "severity": "critical",
+                        "cvss_vector": vector,
+                    }
+                ]
+            )
+        )
+        self.cli("triage", REPORT)
+        self.assertEqual(self.row()["cvss4"]["vector"], vector)
+        if "score" in self.row()["cvss4"]:
+            self.assertEqual(self.row()["cvss4"]["score"], 9.3)
+        self.votes()
+        doc = json.loads((self.repo / "votes.json").read_text())
+        item = doc["decisions"][0]
+        item["triage"]["severity"] = "critical"
+        item["verifier"]["severity"] = "low"
+        (self.repo / "votes.json").write_text(json.dumps(doc))
+        self.cli("decide", "latest", "votes.json")
+        self.assertEqual(self.row()["assessed_severity"], "low")
+        for role in ("triage", "verifier"):
+            item[role]["verdict"] = "unsupported"
+        (self.repo / "votes.json").write_text(json.dumps(doc))
+        self.cli("decide", "latest", "votes.json")
+        out = self.latest().parent / "report"
+        sarif = json.loads((out / "results.sarif").read_text())
+        self.assertEqual(
+            sarif["runs"][0]["results"][0]["suppressions"][0]["kind"], "external"
+        )
+        self.assertIn(self.row()["id"], (out / "PRECONDITIONS.md").read_text())
+
+    def test_5_resume_roles(self):
+        fake = self.repo / "codex"
+        fake.write_text("""#!/usr/bin/env python3
+import json,sys,uuid,pathlib
+role=sys.stdin.read().split('.')[0]
+marker=pathlib.Path(__file__).with_name('attempted')
+if 'independent-verifier' in role and not marker.exists():
+    marker.touch()
+    sys.exit(1)
+print(json.dumps({'type':'thread.started','thread_id':str(uuid.uuid4())}))
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps({'verdict':'verified','severity':'low','evidence':'reviewed policy demo'})}}))
+print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tokens':2}}))
+""")
+        fake.chmod(0o700)
+        env = dict(os.environ, PATH=str(self.repo) + os.pathsep + os.environ["PATH"])
+        self.cli("triage", REPORT)
+        cmd = ["panel", "latest", self.row()["id"], "--source", "--send"]
+        self.cli(*cmd, env=env, code=2)
+        self.cli(*cmd, "--resume-agents", "--model", "changed", env=env, code=2)
+        self.cli(*cmd, "--resume-agents", env=env)
+        self.assertEqual(sum(bool(v.get("reused")) for v in self.row()["reviews"]), 2)
+        self.assertEqual(self.row()["status"], "verified")
+
+    def test_5_proposal_and_behavior(self):
+        self.cli("triage", REPORT)
+        self.votes()
+        fid = self.row()["id"]
+        cmd = ["suggest-patches", "latest", "--edits", "."]
+        self.cli(*cmd, code=2)
+        self.assertIn(
+            "No replacement",
+            (self.latest().parent / "report/PATCH_STATUS.md").read_text(),
+        )
+        text = (self.repo / "sample.py").read_text()
+        (self.repo / (fid + ".txt")).write_text(text.replace("30", "7"))
+        self.cli(*cmd)
+        self.cli(
+            "regress",
+            "--each",
+            "--behavior",
+            "latest",
+            "--",
+            sys.executable,
+            "-B",
+            "-c",
+            "import sample;print(sample.retention_days())",
+            code=2,
+        )
+        results = self.state()["patch"]["regressions"]
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0]["part"], "SEC-001.patch")
+        self.assertEqual(results[-1]["behavior"], "changed")
+        self.cli(
+            "patches", "latest", "--mark", "rejected", "--reason", "policy exception"
+        )
+        self.assertIn(
+            "policy exception",
+            (self.latest().parent / "report/PATCH_STATUS.md").read_text(),
+        )
+        self.assertEqual(text, (self.repo / "sample.py").read_text())
+
+    def test_5_prior_gate(self):
+        self.report.write_text("[]")
+        self.commit()
+        self.cli("ci", "--prior-head", self.base, "--fail-on", "low", code=3)
+        out = self.repo / ".repo-guard/ci/audit.json"
+        data = json.loads(out.read_text())
+        self.assertEqual(len(data["tracking"]["held"]), 1)
+        self.assertEqual(data["ci"]["exit_code"], 3)
+        (self.repo / "sample.py").write_text("different\n")
+        self.commit()
+        self.cli("ci", "--prior-head", self.base, "--fail-on", "low")
+        self.assertEqual(
+            len(json.loads(out.read_text())["tracking"]["changed_requires_review"]), 1
+        )
+
+    def test_5_hosted_and_install(self):
+        gh = self.repo / "gh"
+        gh.write_text(
+            "#!/bin/sh\necho '"
+            + json.dumps([44, "demo", "medium", self.base, "sample.py", 3])
+            + "'\n"
+        )
+        gh.chmod(0o700)
+        env = dict(os.environ, PATH=str(self.repo) + os.pathsep + os.environ["PATH"])
+        self.cli("hosted", "--latest-commit", "HEAD", "--import-report", env=env)
+        self.assertEqual(self.row()["severity"], "medium")
+        self.cli("install-cli", "--bin-dir", self.repo / "bin")
+        self.assertIn("5.0.0", self.proc(self.repo / "bin/repo-guard", "--version"))
+        self.assertIn("git OK", self.cli("doctor"))
+
+    def test_5_suggest_pr(self):
+        src = self.repo / "sample.py"
+        src.write_text(src.read_text().replace("30", "20"))
+        head = self.commit()
+        self.cli("triage", REPORT)
+        self.votes()
+        fid = self.row()["id"]
+        (self.repo / (fid + ".txt")).write_text(src.read_text().replace("20", "7"))
+        self.cli("suggest-patches", "latest", "--edits", ".")
+        fake = self.repo / "gh"
+        fake.write_text("""#!/usr/bin/env python3
+import json,sys,os
+if '--method' in sys.argv:
+    open('posted','w').write(sys.stdin.read())
+elif '--paginate' in sys.argv:
+    pass
+elif sys.argv[-1]=='.head.sha':
+    print(os.environ["TEST_HEAD"])
+else:
+    print(json.dumps([os.environ["TEST_BASE"],os.environ["TEST_HEAD"],"open"]))
+""")
+        fake.chmod(0o700)
+        model = self.repo / "codex"
+        model.write_text("""#!/usr/bin/env python3
+import sys,uuid,json
+sys.stdin.read()
+print(json.dumps({'type':'thread.started','thread_id':str(uuid.uuid4())}))
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps({'verdict':'approve','evidence':'fixture approval'})}}))
+""")
+        model.chmod(0o700)
+        env = dict(
+            os.environ,
+            TEST_BASE=self.base,
+            TEST_HEAD=head,
+            PATH=str(self.repo) + os.pathsep + os.environ["PATH"],
+        )
+        self.cli("suggest-pr", "latest", "123", env=env, code=2)
+        self.cli(
+            "panel", "latest", "patch", "--evidence", "POLICY.md", "--send", env=env
+        )
+        self.cli("patches", "latest", "--mark", "accepted")
+        result = self.cli("suggest-pr", "latest", "123", env=env)
+        self.assertIn("suggestion", result)
+        self.assertFalse((self.repo / "posted").exists())
+        self.cli("suggest-pr", "latest", "123", "--publish", env=env)
+        self.assertIn(
+            "return 7",
+            json.loads((self.repo / "posted").read_text())["comments"][0]["body"],
+        )
+        env["TEST_HEAD"] = self.base
+        self.cli("suggest-pr", "latest", "123", "--publish", env=env, code=2)
+
+    def test_5_reverify_workflow(self):
+        self.cli("triage", REPORT)
+        self.votes()
+        prior = self.state()["id"]
+        result = self.cli("reverify", prior, REPORT, "--source")
+        self.assertIn("Selected 1 of 1", result)
+        self.assertIn("return 30", result)
+        self.assertEqual(self.state()["reverification"]["baseline"], prior)
+        self.assertNotIn("panels", self.state())
+        self.assertIn(
+            "Suggest Patches", self.cli("dashboard", "--menu", data="t\nreports\nq\n")
+        )
+
+    def test_5_proposal_stale(self):
+        self.cli("review", REPORT)
+        self.votes()
+        (self.repo / "sample.py").write_text("different")
+        self.commit()
+        self.cli("suggest-patches", "latest", code=2)
+        self.assertIn(
+            "HEAD", (self.latest().parent / "report/PATCH_STATUS.md").read_text()
+        )
+        self.assertNotIn("patch", self.state())
 
     def test_dashboard(self):
         out = self.cli("dashboard", data=f"n\n{REPORT}\ndeep\nb\nq\n")

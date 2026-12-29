@@ -1,0 +1,86 @@
+name: Repo Guard federated review
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        type: choice
+        options: [bedrock, vertex, foundry]
+        required: true
+        description: Credential provider
+      report:
+        description: Filename under reports/
+        type: string
+        required: true
+      finding:
+        description: Deep review finding ID
+        type: string
+        required: true
+      confirm:
+        description: Send selected evidence to three paid sessions
+        type: boolean
+        default: false
+
+permissions: {}
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main' && inputs.confirm && vars.REPO_GUARD_FEDERATED == 'true'
+    runs-on: ubuntu-latest
+    environment: repo-guard-ai
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROVIDER: ${{ inputs.provider }}
+      FINDING: ${{ inputs.finding }}
+      CLI: plugins/repo-guard/skills/review-repo/scripts/guard.py
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify selected report and evidence
+        shell: bash
+        env:
+          REPORT: ${{ inputs.report }}
+        run: |
+          [[ "$REPORT" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(sarif|json)$ ]]
+          [[ "$FINDING" =~ ^[a-f0-9]{16}$ ]]
+          [[ ! -L reports && ! -L review-evidence && ! -L "review-evidence/$FINDING.txt" ]]
+          python3 -IB "$CLI" triage "reports/$REPORT"
+      - name: Install SDK for AWS
+        if: inputs.provider == 'bedrock'
+        run: python3 -m pip install 'boto3>=1.35,<2'
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        if: inputs.provider == 'bedrock'
+        with:
+          role-to-assume: ${{ vars.RG_AWS_ROLE }}
+          aws-region: ${{ vars.RG_AWS_REGION }}
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        if: inputs.provider == 'vertex'
+        with:
+          workload_identity_provider: ${{ vars.RG_GCP_POOL_PROVIDER }}
+          service_account: ${{ vars.RG_GCP_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+        if: inputs.provider == 'vertex'
+      - uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2
+        if: inputs.provider == 'foundry'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Review one existing report entry
+        shell: bash
+        env:
+          GOOGLE_CLOUD_PROJECT: ${{ vars.RG_GCP_PROJECT }}
+          GOOGLE_CLOUD_LOCATION: ${{ vars.RG_GCP_REGION }}
+          AZURE_FOUNDRY_RESOURCE: ${{ vars.AZURE_FOUNDRY_RESOURCE }}
+          MODEL: ${{ inputs.provider == 'vertex' && vars.RG_VERTEX_MODEL || inputs.provider == 'bedrock' && vars.RG_BEDROCK_MODEL || vars.RG_FOUNDRY_MODEL }}
+        run: |
+          python3 -IB "$CLI" panel latest "$FINDING" --provider="$PROVIDER" --model="$MODEL" \
+            --evidence "review-evidence/$FINDING.txt" --send --budget 200000 > "$RUNNER_TEMP/panel.log"
+          python3 -IB "$CLI" export latest "$RUNNER_TEMP/review"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: federated-review
+          path: ${{ runner.temp }}/review
+          retention-days: 1

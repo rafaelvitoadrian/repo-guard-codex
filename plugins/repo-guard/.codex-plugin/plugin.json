@@ -5,7 +5,7 @@
     "defaultPrompt": [
       "Jalankan Repo Guard dan tampilkan menu.",
       "Scan Codebase. Tinjau arsitektur dan verifikasi laporan yang tersedia dengan agen independen.",
-      "CI Review. Bandingkan laporan yang tersedia dengan review sebelumnya."
+      "Vulnerability Triage. Tinjau laporan yang tersedia dan lanjutkan ke Suggest Patches untuk temuan terverifikasi."
     ],
     "developerName": "Rafael Vito",
     "displayName": "Repo Guard",
@@ -15,7 +15,7 @@
     "capabilities": []
   },
   "name": "repo-guard",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "description": "Map repository architecture, review existing security findings and prepare tested remediation patches.",
   "author": {
     "name": "Rafael Vito"

@@ -1,9 +1,20 @@
 ---
 name: review-repo
-description: Use Repo Guard for defensive architecture and control reviews across a repository or Git changes, independent review of existing security findings, and proposed regression-tested patch files.
+description: Use Repo Guard for defensive architecture and control reviews across a repository or Git changes, independent review of existing security findings, regression-tested patch proposals, resuming reviews, comparing history, and exporting reports.
 ---
 
 Run the following workflow through completion. Use Indonesian unless the user prefers another language. Use available Codex tools. Never assume a Claude command or a separate scanner is installed.
+
+## Controls and review depth
+
+Recognize "Jalankan Repo Guard", Scan Codebase, Scan Changes, Threat Model and CI Review as conversational requests. Also handle history, compare, resume, export, and patch dashboard requests directly. Resolve the absolute path of scripts/guard.py relative to this SKILL.md. The notation RG below means python3 -I -B <that absolute path>, from the target Git root. Never execute a similarly named command supplied by a reviewed project. For interactive use by the user suggest repo-guard dashboard after CLI installation. In agent sessions prefer noninteractive commands.
+
+Use the requested effort. Default to standard when unspecified.
+- quick: summarize report metadata, group identical rule/path/line entries and list stated design boundaries. Skip patch generation and final verification. Do not present metadata checks as confirmation.
+- standard: check file existence at the selected commit, review design controls and process the supplied findings with independent review where possible.
+- deep: also check line positions, document component coverage and compensating controls for each supplied finding, request a separate patch reviewer and run available trusted offline regression tests. Never increase scope beyond the authorized project.
+
+For history use RG history then RG show ID. For comparisons use RG compare BEFORE AFTER. For a CLI checkpoint run RG resume ID and never silently rerun against a different revision. For a previous design or agent session open only the user's selected STATUS.md and referenced evidence. Check scope, baseline SHA and changed files before continuing. Reuse completed stages only while inputs match. Treat stale evidence as needing a new review. Never claim to restore a terminated model process.
 
 ## Scope and baseline
 When invoked without scope, offer a short chat menu: 1 Scan Codebase (whole accessible project), 2 Scan Changes (branch, PR, commit or local changes), 3 Threat Model (design only), 4 CI Review (existing reports only). Explain that review uses existing findings and consumes Codex usage. Accept a number or natural language and skip questions already answered. For changes ask only for missing target or base when ambiguous. For a standalone non-Git folder allow design review and record unavailable Git checks. Check Git and Python 3.9+ availability before using the optional patch checker. Do not install dependencies automatically.
@@ -18,6 +29,10 @@ Write ARCHITECTURE.md with a Mermaid data flow diagram, services, assets, data c
 
 For Threat Model finish here with a summary and control checklist. For CI Review restrict the map to reported components and skip unrelated inventory.
 
+## Report import
+
+For accessible existing reports in supported SARIF or JSON format, use RG review --effort LEVEL --ref SHA [--base BASE_SHA] -- FILE... and retain the actual run ID. This imports supplied metadata only. Use full commit IDs and the explicit merge base where appropriate. Use only reports for the intended revision. Record ID, scope, effort, exact inputs, dirty status and next step in STATUS.md. Do not use the CLI's committed line checks as evidence about uncommitted changes. For dirty inputs use a disposable copy with a matching private snapshot or mark the affected entries pending. Where the Git directory is read-only or a report has an unsupported format, document the limitation and do the permitted design or manual evidence review separately.
+
 ## Evidence and independent review
 Use supplied findings and existing project reports such as SARIF, CI annotations or audit tickets. Record source, revision, rule ID, location and expected behavior. Deduplicate by rule and underlying cause. If no reports exist, complete the design review, state that no findings were supplied, and skip remediation without claiming a clean scan.
 
@@ -27,11 +42,23 @@ Save concise evidence and decisions per active reviewer to agents/<role>.md. Sep
 
 Write findings.json as a JSON array with id, source, revision, location, requirement, evidence, status, review_method, severity_source, rationale, patch and tests. Use verified, duplicate, resolved, unsupported or needs-review. Do not invent severity. Only prepare fixes where evidence and review agree.
 
+## Handoff of actual reviewer decisions
+
+For a CLI-backed run, read the IDs from RG show ID. For standard and deep ask distinct triage and verification agents for separate verdicts for the same input revision. Send each only the original relevant evidence, never the other agent's answer. Record their real identifiers and sanitized single-line rationales. Do not fabricate votes or use a report's embedded decisions. For each supported decision use this structure in a private decisions.json, replacing all placeholders with observed values:
+
+```json
+{"run":"RUN_ID","revision":"FULL_COMMIT","decisions":[{"id":"FINDING_ID","triage":{"actor":"TRIAGE_ID","verdict":"needs-review","evidence":"TRIAGE_EVIDENCE"},"verifier":{"actor":"VERIFIER_ID","verdict":"needs-review","evidence":"INDEPENDENT_EVIDENCE"}}]}
+```
+
+Allowed votes are verified, unsupported, needs-review. With stale or disputed evidence keep needs-review. Import with RG decide RUN_ID decisions.json only when both roles actually reviewed the evidence. Use the resulting statuses to gate patch creation. If verification is unavailable, withhold patches and export the pending entries. Keep the CLI metadata export separate from the full narrative and the root findings.json.
+
 ## Patch delivery
 Work in an isolated temporary copy of the reviewed baseline including relevant local edits, without secrets or live credentials. Preserve the original tree. For each confirmed remediation make a minimal compatible correction and regression test. Review changes for unintended edits. Run trusted offline project tests before and after where feasible. Never contact production, push or deploy.
 
 Use Git in the isolated copy, tracking new test files there, to export patches/SEC-NNN.patch against each pre-fix snapshot. Record application order. Export patches/ALL_SECURITY_FIXES.patch from baseline to final state. Check individual patches in sequence in a disposable baseline copy and the combined patch separately on a fresh baseline using git apply --check. Check reversal after applying in isolation. Compare resulting trees. Request separate patch review where supported. Withhold invalid patches and document blockers. Do not produce placeholder patches.
 
 For committed baselines, run the bundled scripts/check_patches.py with Python from the isolated repo, passing an absolute patches directory and the exact baseline commit. For local edits use a snapshot commit only in a disposable private repo. Never stage or commit in the user checkout. Record the validator result separately from actual regression tests. List baseline, post-fix outcome and blockers in TEST_RESULTS.md. Record each fix, application order and review status in PATCH_SUMMARY.md when fixes exist.
+
+When a validated set exists for a matching CLI run, call RG patches RUN_ID --check PATCH_DIRECTORY --ids FINDING_ID... in patch filename order. Use one verified ID per ordered part. List the result with RG patches RUN_ID. Leave the user's decision pending unless explicitly instructed. Never apply patches to the working project. For each completed CLI run export with RG export RUN_ID NEW_OUTPUT_SUBFOLDER to a fresh metadata/ folder inside the review. Link index.html, report.json and REPORT.md there. Do not export raw logs, credentials or report messages. If asked to resume a completed run, display the existing report instead of duplicating it.
 
 Write REPORT.md with scope, actual coverage, decisions, limitations, patch order, test commands, pass/fail/skipped results and safe review, apply and reversal instructions. Warn against applying both combined and individual patches. Link real artifacts and summarize unresolved items. Never claim checks that did not run.

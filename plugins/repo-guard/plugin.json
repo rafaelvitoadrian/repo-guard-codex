@@ -10,9 +10,9 @@
         "category": "Productivity",
         "composerIcon": "./assets/icon.svg",
         "defaultPrompt": [
-          "Scan Codebase — tinjau seluruh repo dan verifikasi temuan yang tersedia dengan agen independen.",
-          "Scan Changes — pilih branch, PR, commit atau perubahan lokal.",
-          "Threat Model — petakan arsitektur dan kontrol saja."
+          "Jalankan Repo Guard dan tampilkan menu.",
+          "Scan Codebase. Tinjau arsitektur dan verifikasi laporan yang tersedia dengan agen independen.",
+          "CI Review. Bandingkan laporan yang tersedia dengan review sebelumnya."
         ],
         "developerName": "Rafael Vito",
         "displayName": "Repo Guard",
@@ -22,5 +22,5 @@
     }
   },
   "name": "repo-guard",
-  "version": "1.1.0"
+  "version": "2.0.0"
 }

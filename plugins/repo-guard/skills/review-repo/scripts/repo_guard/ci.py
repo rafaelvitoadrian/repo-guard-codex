@@ -1,0 +1,74 @@
+"""Non-interactive verification of reports committed to a Git tree."""
+
+import os
+from pathlib import Path
+
+from .inputs import (
+    MAX_ROWS,
+    blob,
+    commit,
+    delta,
+    digest,
+    inspect,
+    merge,
+    parse,
+    safe_path,
+    tree,
+)
+from .reports import export, summary
+
+
+def snapshot(ref, prefix, effort, base=None):
+    files = tree(ref)
+    rows = []
+    inputs = []
+    size = 0
+    for path, entry in sorted(files.items()):
+        if path.startswith(prefix + "/") and path.lower().endswith(
+            (".sarif", ".sarif.json", ".json")
+        ):
+            size += entry[1]
+            if size > 64 * 1024 * 1024 or len(inputs) >= 100:
+                raise ValueError("Report budget exceeded")
+            data = blob(entry)
+            inputs.append(digest(data))
+            rows.extend(parse(data, "input-" + str(len(inputs))))
+            if len(rows) > MAX_ROWS:
+                raise ValueError("Too many entries")
+    return {
+        "id": "ci-" + ref[:12],
+        "rev": ref,
+        "base": base,
+        "stage": "complete",
+        "effort": effort,
+        "inputs": inputs,
+        "rows": inspect(merge(rows), ref, effort, base),
+    }
+
+
+def ci(args):
+    head = commit(args.head)
+    base = commit(args.base) if args.base else None
+    prefix = safe_path(args.reports_dir)
+    run = snapshot(head, prefix, args.effort, base)
+    if base:
+        prior = snapshot(base, prefix, args.effort)
+        run["delta"] = delta(prior["rows"], run["rows"])
+        run["base_inputs"] = len(prior["inputs"])
+    text = summary(run)
+    print(text)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+            out.write(text + "\n")
+    export(Path(args.output), run)
+    if args.require_reports and not run["inputs"]:
+        print("No reports supplied")
+        return 2
+    if args.strict and any(
+        r["location_check"]
+        in {"missing", "line-missing", "unread", "no-location", "no-line", "unchecked"}
+        for r in run["rows"]
+    ):
+        print("Unconfirmed report locations")
+        return 2
+    return 0

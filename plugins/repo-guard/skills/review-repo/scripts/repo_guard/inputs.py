@@ -1,0 +1,238 @@
+"""Report parsing and revision-bound checks. No execution of project code."""
+
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
+
+LIMIT = 8 * 1024 * 1024
+MAX_ROWS = 10000
+LEVELS = {
+    "error": "high",
+    "warning": "medium",
+    "note": "low",
+    "none": "info",
+    "informational": "info",
+    "critical": "critical",
+    "high": "high",
+    "medium": "medium",
+    "low": "low",
+    "info": "info",
+    "unknown": "unknown",
+}
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], stderr=subprocess.PIPE)
+
+
+def commit(ref):
+    return (
+        git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+        .decode()
+        .strip()
+    )
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def local(path):
+    path = Path(path)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > LIMIT:
+        raise ValueError("Expected regular file up to 8 MiB")
+    return path.read_bytes()
+
+
+def tree(ref):
+    # Git mode, SHA and byte count are metadata only. Never follow links.
+    result = {}
+    for line in git("ls-tree", "-rlz", ref).split(b"\0"):
+        if not line:
+            continue
+        header, name = line.split(b"\t", 1)
+        mode, kind, oid, size = header.split()
+        if kind == b"blob" and mode.startswith(b"100"):
+            result[name.decode(errors="replace")] = (oid.decode(), int(size))
+    return result
+
+
+def blob(entry):
+    oid, size = entry
+    if size > LIMIT:
+        raise ValueError("Git file exceeds 8 MiB")
+    return git("cat-file", "blob", oid)
+
+
+def safe_path(s):
+    if (
+        not isinstance(s, str)
+        or not s
+        or not s.isprintable()
+        or len(s) > 1024
+        or re.search(r"[:\\\x00-\x1f\x7f]", s)
+    ):
+        raise ValueError("Use a repository-relative path")
+    p = PurePosixPath(s)
+    if p.is_absolute() or ".." in p.parts or not p.parts or ".git" in p.parts:
+        raise ValueError("Invalid relative path")
+    return str(p)
+
+
+def clean(s, size=256):
+    if not isinstance(s, str) or len(s) > size or not s.strip() or not s.isprintable():
+        raise ValueError("Invalid text in report")
+    return s.strip()
+
+
+def array(value):
+    if not isinstance(value, list):
+        raise TypeError("Expected a list")
+    return value
+
+
+def records(data):
+    doc = json.loads(data)
+    if isinstance(doc, dict) and "runs" in doc:
+        for run in array(doc["runs"]):
+            for item in array(run["results"]):
+                loc = (array(item.get("locations", [])) or [{}])[0].get(
+                    "physicalLocation", {}
+                )
+                uri = loc.get("artifactLocation", {}).get("uri")
+                yield {
+                    "rule": item.get("ruleId"),
+                    "path": unquote(uri) if uri else None,
+                    "line": loc.get("region", {}).get("startLine"),
+                    "severity": item.get("level", "warning"),
+                }
+    else:
+        for item in array(doc["findings"] if isinstance(doc, dict) else doc):
+            yield item
+
+
+def parse(data, source):
+    out = []
+    try:
+        for r in records(data):
+            if len(out) >= MAX_ROWS:
+                raise ValueError("Too many entries")
+            rule = clean(r.get("rule") or r.get("ruleId") or r.get("id"))
+            path = r.get("path") or r.get("file") or r.get("location")
+            line = r.get("line")
+            if isinstance(path, dict):
+                line, path = path.get("line"), path.get("path")
+            if path is not None:
+                path = safe_path(path)
+            if line is not None and (
+                type(line) is not int or not 1 <= line <= 2147483647
+            ):
+                raise ValueError("Invalid line number")
+            level = clean(r.get("severity", "unknown")).lower()
+            if level not in LEVELS:
+                raise ValueError("Unsupported severity")
+            # Do not retain message, excerpts, raw secrets or a scanner's verdict.
+            identity = [rule, path, line]
+            key = digest(json.dumps(identity, ensure_ascii=True).encode())[:16]
+            out.append(
+                {
+                    "id": key,
+                    "rule": rule,
+                    "path": path,
+                    "line": line,
+                    "severity": LEVELS[level],
+                    "sources": [source],
+                    "count": 1,
+                    "status": "needs-review",
+                }
+            )
+    except (
+        TypeError,
+        KeyError,
+        ValueError,
+        AttributeError,
+        IndexError,
+        RecursionError,
+    ) as e:
+        raise ValueError("Invalid JSON/SARIF or unsupported report fields") from e
+    return out
+
+
+def merge(rows):
+    result = {}
+    for item in rows:
+        key = item["id"]
+        if key not in result:
+            result[key] = item
+            continue
+        row = result[key]
+        row["count"] += item["count"]
+        row["sources"] = sorted(set(row["sources"] + item["sources"]))
+        priority = ["unknown", "info", "low", "medium", "high", "critical"]
+        row["severity"] = max([row["severity"], item["severity"]], key=priority.index)
+    return sorted(result.values(), key=lambda r: r["id"])
+
+
+def inspect(rows, rev, effort, base=None):
+    files = {} if effort == "quick" else tree(rev)
+    changes = None
+    if base:
+        changes = set(
+            git("diff", "--no-renames", "--name-only", "-z", base, rev, "--")
+            .decode(errors="replace")
+            .split("\0")
+        )
+    lines = {}
+    budget = 64 * 1024 * 1024
+    for r in rows:
+        path, n = r["path"], r["line"]
+        state = "unchecked"
+        if effort != "quick":
+            if not path:
+                state = "no-location"
+            elif path not in files:
+                state = "missing"
+            elif effort == "standard":
+                state = "file-present"
+            elif n is None:
+                state = "no-line"
+            else:
+                if path not in lines:
+                    entry = files[path]
+                    if entry[1] > min(budget, LIMIT):
+                        lines[path] = None
+                    else:
+                        content = blob(entry)
+                        budget -= len(content)
+                        lines[path] = (
+                            None
+                            if b"\0" in content
+                            else content.count(b"\n")
+                            + int(bool(content) and not content.endswith(b"\n"))
+                        )
+                total = lines[path]
+                state = (
+                    "unread"
+                    if total is None
+                    else ("line-present" if n <= total else "line-missing")
+                )
+        r["location_check"] = state
+        r["changed"] = path in changes if changes is not None and path else None
+    return rows
+
+
+def delta(before, after):
+    old, new = ({r["id"]: r for r in rows} for rows in (before, after))
+    fields = ("severity", "status", "location_check", "count")
+    return {
+        "added": sorted(new.keys() - old.keys()),
+        "absent": sorted(old.keys() - new.keys()),
+        "updated": sorted(
+            k
+            for k in old.keys() & new.keys()
+            if any(old[k].get(f) != new[k].get(f) for f in fields)
+        ),
+    }

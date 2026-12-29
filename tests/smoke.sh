@@ -31,3 +31,7 @@ grep -q 'mismatched patches' error
 test "$(git show :sample)" = B
 test "$(cat sample)" = C
 echo "PASS: inconsistent bundle rejected, staging and worktree preserved"
+cli="$(dirname "$installed")/scripts/guard.py"
+python3 -I -B "$cli" --version | grep -F 'Repo Guard 2.0.0'
+python3 -I -B "$cli" review "$root/tests/fixture/reports/sample.json" --effort deep
+python3 -I -B "$cli" show latest | grep 'DEMO-RETENTION.*missing'

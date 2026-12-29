@@ -1,0 +1,52 @@
+name: Repo Guard • Report review
+description: Check existing SARIF or JSON report metadata against committed files, without running project code.
+inputs:
+  repository:
+    description: Relative path of the checkout to examine
+    default: "."
+  head:
+    description: Git commit to validate
+    default: HEAD
+  base:
+    description: Optional comparison commit
+    default: ""
+  reports-dir:
+    description: Directory in the Git tree containing only supported reports
+    default: reports
+  effort:
+    description: quick, standard or deep
+    default: deep
+  require-reports:
+    description: Fail if the selected directory contains no reports
+    default: "false"
+  strict:
+    description: Fail if any report location cannot be checked
+    default: "false"
+outputs:
+  directory:
+    description: Path to generated reports
+    value: ${{ steps.review.outputs.directory }}
+runs:
+  using: composite
+  steps:
+    - id: review
+      shell: bash
+      env:
+        RG_REPO: ${{ inputs.repository }}
+        RG_HEAD: ${{ inputs.head }}
+        RG_BASE: ${{ inputs.base }}
+        RG_DIR: ${{ inputs.reports-dir }}
+        RG_EFFORT: ${{ inputs.effort }}
+        RG_REQUIRED: ${{ inputs.require-reports }}
+        RG_STRICT: ${{ inputs.strict }}
+      run: |
+        set -euo pipefail
+        cd -- "$GITHUB_WORKSPACE/$RG_REPO"
+        out=$(mktemp -d "$RUNNER_TEMP/repo-guard.XXXXXXXX")
+        echo "directory=$out" >> "$GITHUB_OUTPUT"
+        opts=()
+        if [[ -n "$RG_BASE" ]]; then opts+=("--base=$RG_BASE"); fi
+        if [[ "$RG_REQUIRED" == true ]]; then opts+=(--require-reports); fi
+        if [[ "$RG_STRICT" == true ]]; then opts+=(--strict); fi
+        python3 -I -B "$GITHUB_ACTION_PATH/plugins/repo-guard/skills/review-repo/scripts/guard.py" ci \
+          --head="$RG_HEAD" --effort="$RG_EFFORT" --reports-dir="$RG_DIR" --output="$out" "${opts[@]}"

@@ -1,0 +1,230 @@
+"""Local journal. Each checkpoint is atomic and bound to commit and input hashes."""
+
+import json
+import re
+import secrets
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .inputs import MAX_ROWS, clean, commit, digest, git, inspect, local, merge, parse
+from .patches import check
+from .reports import export, save
+
+
+def root():
+    return Path(git("rev-parse", "--absolute-git-dir").decode().strip()) / "repo-guard"
+
+
+def entries():
+    return sorted(root().glob("*/state.json"), reverse=True)
+
+
+def folder(key):
+    if key == "latest":
+        items = entries()
+        if not items:
+            raise ValueError("No review history")
+        return items[0].parent
+    if not re.fullmatch(r"\d{8}T\d{12}Z-[a-f0-9]{6}", key):
+        raise ValueError("Invalid run ID")
+    return root() / key
+
+
+def read(key, complete=True):
+    run = json.loads((folder(key) / "state.json").read_text(encoding="utf-8"))
+    if complete and run["stage"] != "complete":
+        raise ValueError("Run is incomplete. Resume first.")
+    return run
+
+
+def checkpoint(run):
+    path = folder(run["id"])
+    if run["stage"] == "complete":
+        export(path / "report", public(run))
+    save(path / "state.json", run)
+
+
+def public(run):
+    return dict(run, inputs=[i["digest"] for i in run["inputs"]])
+
+
+def start(paths, ref, base, effort, pause=None):
+    if len(paths) > 100:
+        raise ValueError("Max 100 reports")
+    key = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ-") + secrets.token_hex(
+        3
+    )
+    files = []
+    budget = 64 * 1024 * 1024
+    for path in paths:
+        data = local(path)
+        budget -= len(data)
+        if budget < 0:
+            raise ValueError("Total input exceeds 64 MiB")
+        files.append({"path": str(Path(path).absolute()), "digest": digest(data)})
+    run = {
+        "id": key,
+        "rev": commit(ref),
+        "base": commit(base) if base else None,
+        "effort": effort,
+        "inputs": files,
+        "stage": "import",
+        "processed": 0,
+        "rows": [],
+    }
+    folder(key).mkdir(mode=0o700, parents=True)
+    checkpoint(run)
+    print("Run", key, flush=True)
+    return resume(key, pause)
+
+
+def resume(key, pause=None):
+    run = read(key, False)
+    if run["stage"] == "complete":
+        return run
+    for i, source in enumerate(run["inputs"]):
+        data = local(source["path"])
+        if digest(data) != source["digest"]:
+            raise ValueError("Input changed. Restore original or start a new review.")
+        if i < run["processed"]:
+            continue
+        rows = parse(data, f"input-{i + 1}")
+        if len(rows) + len(run["rows"]) > MAX_ROWS:
+            raise ValueError("Too many entries")
+        run["rows"].extend(rows)
+        run["processed"] = i + 1
+        checkpoint(run)
+        if pause == "file":
+            return run
+    if run["stage"] == "import":
+        run["rows"] = merge(run["rows"])
+        run["stage"] = "locations"
+        checkpoint(run)
+        if pause == "import":
+            return run
+    if run["stage"] == "locations":
+        inspect(run["rows"], run["rev"], run["effort"], run["base"])
+        run["stage"] = "export"
+        checkpoint(run)
+        if pause == "locations":
+            return run
+    run["stage"] = "complete"
+    checkpoint(run)
+    return run
+
+
+def decide(key, path):
+    """Join independent responses for the same run, revision and finding."""
+    run = read(key)
+    doc = json.loads(local(path))
+    if doc["run"] != run["id"] or doc["revision"] != run["rev"]:
+        raise ValueError("Wrong review or revision")
+    if run.get("patch"):
+        raise ValueError("Decisions locked after patch check. Start a new review.")
+    rows = {r["id"]: r for r in run["rows"]}
+    seen = set()
+    for item in doc["decisions"]:
+        fid = item["id"]
+        if fid in seen or fid not in rows:
+            raise ValueError("Duplicate or unknown finding ID")
+        seen.add(fid)
+        votes = []
+        for role in ("triage", "verifier"):
+            v = item[role]
+            if v["verdict"] not in ("verified", "unsupported", "needs-review"):
+                raise ValueError("Invalid verdict")
+            votes.append(
+                {
+                    "actor": clean(v["actor"], 80),
+                    "verdict": v["verdict"],
+                    "evidence": clean(v["evidence"], 1024),
+                }
+            )
+        if votes[0]["actor"].casefold() == votes[1]["actor"].casefold():
+            raise ValueError("Use distinct reviewers")
+        row = rows[fid]
+        row["reviews"] = votes
+        verdict = (
+            votes[0]["verdict"]
+            if votes[0]["verdict"] == votes[1]["verdict"]
+            else "needs-review"
+        )
+        if verdict == "verified" and row["location_check"] not in (
+            "file-present",
+            "line-present",
+        ):
+            verdict = "needs-review"
+        row["status"] = verdict
+    if not seen:
+        raise ValueError("No decisions")
+    checkpoint(run)
+    return run
+
+
+def bundle_files(directory):
+    parts = sorted(directory.glob("SEC-*.patch"))
+    files = parts + [directory / "ALL_SECURITY_FIXES.patch"]
+    if (
+        not parts
+        or directory.is_symlink()
+        or any(not re.fullmatch(r"SEC-\d{3}\.patch", p.name) for p in parts)
+    ):
+        raise ValueError("Expected SEC-NNN.patch in a real directory")
+    return {p.name: digest(local(p)) for p in files}
+
+
+def attach(key, path, ids):
+    run = read(key)
+    if run.get("patch"):
+        raise ValueError(
+            "A bundle is already recorded. Start a new run for a new version."
+        )
+    source = Path(path).absolute()
+    files = bundle_files(source)
+    verified = {r["id"] for r in run["rows"] if r["status"] == "verified"}
+    if (
+        len(ids) != len(files) - 1
+        or len(set(ids)) != len(ids)
+        or not set(ids) <= verified
+    ):
+        raise ValueError("Provide one distinct verified ID per ordered patch")
+    dest = folder(run["id"]) / "patches"
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        stage = Path(tmp) / "patches"
+        stage.mkdir(mode=0o700)
+        for name in files:
+            (stage / name).write_bytes(local(source / name))
+        if files != bundle_files(stage):
+            raise ValueError("Patch files changed")
+        check(stage, run["rev"])
+        stage.rename(dest)
+    run["patch"] = {
+        "files": files,
+        "order": ids,
+        "state": "validated",
+        "decision": "pending",
+    }
+    checkpoint(run)
+    return run
+
+
+def bundle_status(run):
+    p = run.get("patch")
+    if not p:
+        return "none"
+    try:
+        if bundle_files(folder(run["id"]) / "patches") != p["files"]:
+            return "stale"
+    except (OSError, ValueError):
+        return "stale"
+    return p["state"] + " / " + p["decision"]
+
+
+def mark(key, choice):
+    run = read(key)
+    if bundle_status(run) in {"none", "stale"}:
+        raise ValueError("No valid patch set")
+    run["patch"]["decision"] = choice
+    checkpoint(run)
+    return run

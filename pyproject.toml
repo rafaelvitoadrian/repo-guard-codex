@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "repo-guard-codex"
+version = "2.0.0"
+description = "Offline review of existing reports and proposed patches"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+repo-guard = "repo_guard.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "plugins/repo-guard/skills/review-repo/scripts"}
+packages = ["repo_guard"]

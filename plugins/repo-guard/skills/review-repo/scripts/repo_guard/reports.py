@@ -103,6 +103,11 @@ def export(folder, run):
     confirmed = list(verified(run))
     health = completeness(run)
     run["stamp"] = {
+        "plugin": "8.0.0-rc.1",
+        "mode": run.get("mode", "metadata"),
+        "effort": run["effort"],
+        "change_effort": run.get("change_effort"),
+        "scope_check": run.get("scope_check", {}),
         "revision": run["rev"],
         "verified": len(confirmed),
         "verification": health,
@@ -299,6 +304,8 @@ td,th{{padding:12px;border-bottom:1px solid #e5ecee;min-width:80px}}th{{backgrou
 
 
 def patch_notes(folder, run):
+    from .artifacts import patch_state
+
     patch = run["patch"]
     rows = {r["id"]: r for r in run["rows"]}
     names = sorted(n for n in patch["files"] if n.startswith("SEC-"))
@@ -315,11 +322,27 @@ def patch_notes(folder, run):
     for i, (name, fid) in enumerate(zip(names, patch["order"]), 1):
         row = rows[fid]
         note = name.replace(".patch", ".md")
-        lines.append(f"{i}. [{name}]({note}) · {fid}")
+        attempt = next(
+            (
+                a
+                for a in run.get("attempts", [])
+                if a.get("sha256") == patch["files"][name]
+            ),
+            {},
+        )
+        result = attempt.get("test", {})
+        label = (
+            f"tes otomatis {result['before']} → {result['after']}"
+            if result.get("status") == "tested"
+            else "tanpa tes otomatis"
+        )
+        lines.append(
+            f"{i}. [{name}]({note}) · {fid} · {label} · {patch_state(run, row)}"
+        )
         detail = [
             f"# {name}",
             "",
-            f"Bagian {i} · {fid} · {md(row['rule'])} · {md(location(row))}",
+            f"Bagian {i} · {fid} · {patch_state(run, row)} · {md(row['rule'])} · {md(location(row))}",
             "",
             f"SHA-256 `{patch['files'][name]}`",
             "Tes otomatis · "
@@ -335,6 +358,7 @@ def patch_notes(folder, run):
             ),
             "",
             f"Status {row['status']} · keyakinan {row.get('confidence', '—')}",
+            "Usulan ini belum diterapkan. Periksa cakupan tes dan hasil review sebelum menerima.",
             "",
         ]
         for test in patch.get("regressions", []):
@@ -358,10 +382,23 @@ def patch_notes(folder, run):
         ]
         write(folder / note, "\n".join(detail) + "\n")
     lines += ["", "## Tes paket", ""]
-    for t in patch.get("regressions", []):
-        lines.append(
-            f"- {t['command'][:12]} · sebelum {t['before']} · sesudah {t['after']} · {t.get('elapsed_seconds', 0)} s"
+    tests = []
+    auto = patch.get("automatic_tests", {})
+    if auto.get("status") == "tested":
+        tests.append(("otomatis", auto))
+    tests.extend(
+        ("manual · " + (t.get("part") or "gabungan"), t)
+        for t in patch.get("regressions", [])
+    )
+    for label, t in tests:
+        elapsed = (
+            str(t["elapsed_seconds"]) + " s"
+            if "elapsed_seconds" in t
+            else "durasi tidak dicatat"
         )
-    if not patch.get("regressions"):
+        lines.append(
+            f"- {md(label)} · {t['command'][:12]} · sebelum {t['before']} · sesudah {t['after']} · {elapsed}"
+        )
+    if not tests:
         lines.append("Belum dijalankan")
     write(folder / "PATCH_INDEX.md", "\n".join(lines) + "\n")

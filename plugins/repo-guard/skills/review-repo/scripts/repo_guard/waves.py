@@ -10,7 +10,7 @@ import time
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 
 from . import broker, drafts, panel, runs, sandbox, trace_lines
 from .inputs import blob, commit, digest, git, local
@@ -95,6 +95,7 @@ def test(rev, argv, diff, timeout):
 class Ledger:
     def __init__(self, args, run):
         self.lock = Lock()
+        self.slots = BoundedSemaphore(args.agents)
         self.args = args
         self.total = 0
         self.run = dict(
@@ -110,6 +111,7 @@ class Ledger:
                 history = [
                     v for p in self.run.get("panels", []) for v in p["votes"]
                 ] + [v for v in self.run.get("attempts", []) if v["source"] == "model"]
+                history.extend(self.run.get("privacy_checks", []))
                 past = sum(broker.token_count(v) or 0 for v in history)
                 if past + self.total + estimate > self.args.budget:
                     raise ValueError("Wave budget exceeded")
@@ -134,10 +136,13 @@ def review(args, run, target, diff, items, context, result, ledger):
         raise ValueError("Patch evidence too large")
     ledger.take(data, 3)
     start = time.time()
-    votes = []
-    for role in panel.ROLES["patch"]:
-        v = panel.worker(role, "patch", data, args, lambda _: None)
-        votes.append(v)
+
+    def rate(role):
+        with ledger.slots:
+            return panel.worker(role, "patch", data, args, lambda _: None)
+
+    with ThreadPoolExecutor(max_workers=min(3, args.agents)) as reviewers:
+        votes = list(reviewers.map(rate, panel.ROLES["patch"]))
     outcome = panel.vote_result("patch", votes)
     if result.get("after", 0) != 0:
         outcome = "reject"
@@ -193,9 +198,10 @@ def unit(args, run, row, extra, files, argv, ledger):
                         raise ValueError("Checkout mismatch")
                     before[path] = content.decode()
                 private = dict(run, input_flags=[])
-                edits = drafts.request(
-                    private, args, row, before, reasons, item, ledger
-                )
+                with ledger.slots:
+                    edits = drafts.request(
+                        private, args, row, before, reasons, item, ledger
+                    )
                 item["flags"] = private["input_flags"]
                 after = drafts.apply_edits(before, edits)
                 paths = [p for p in names if before[p] != after[p]]
@@ -237,6 +243,13 @@ def unit(args, run, row, extra, files, argv, ledger):
                     item["state"] = "validated"
                     return attempts, panels, raw
                 item["state"] = "rejected"
+                item["reason"] = (
+                    "Regression failed"
+                    if result.get("after", 0)
+                    else "Panel incomplete"
+                    if p["result"] != "reject"
+                    else "Review declined"
+                )
                 reasons = [
                     v["evidence"] for v in p["votes"] if v["verdict"] != "approve"
                 ]
@@ -317,6 +330,7 @@ def build(args, run, rows, extra, files):
             )
             (root / f"SEC-{len(selected):03}.patch").write_bytes(raw.encode())
         if not selected:
+            runs.checkpoint(run)
             return 3
         full = "".join(
             patch_text(p, blob(files[p]).decode(), local(cwd / p).decode())
@@ -344,7 +358,16 @@ def build(args, run, rows, extra, files):
             combined["result"] = "needs-review"
         runs.checkpoint(run)
         if combined["result"] != "approve" or commit("HEAD") != args.patch_head:
+            for fid in selected:
+                run.setdefault("patch_messages", {})[fid] = (
+                    "Stale HEAD"
+                    if commit("HEAD") != args.patch_head
+                    else "Combined diff declined or not fully reviewed"
+                )
+            runs.checkpoint(run)
             return 3
+        if not getattr(args, "sealed_child", False):
+            drafts.require_clean(rows, extra, run)
         (root / "ALL_SECURITY_FIXES.patch").write_bytes(full.encode())
         run = runs.attach(run["id"], root, selected)
     p = run["patch"]

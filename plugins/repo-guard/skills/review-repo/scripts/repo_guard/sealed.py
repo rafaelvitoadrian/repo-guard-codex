@@ -50,9 +50,13 @@ def launch(args):
 
             original = runs.read(args.run)
             drafts.require_clean(
-                drafts.selected(original, args.select), set(args.allow_file)
+                drafts.selected(original, args.select), set(args.allow_file), original
             )
-            if original.get("patch") or original["rev"] != commit("HEAD"):
+            if (
+                original.get("patch")
+                or original.get("sensitive")
+                or original["rev"] != commit("HEAD")
+            ):
                 raise ValueError("Require unpatched HEAD")
             args.base = None
     if (
@@ -183,6 +187,9 @@ def launch(args):
         run = json.loads(local(states[0]))
         if run["rev"] != revision or run["stage"] != "complete":
             raise ValueError("Incomplete sealed journal")
+        from .lifecycle import footprint
+
+        run["scope_check"] = footprint(run)
         dest = runs.folder(run["id"])
         if draft:
             if run["id"] != original["id"]:

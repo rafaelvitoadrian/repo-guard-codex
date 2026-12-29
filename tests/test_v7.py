@@ -219,7 +219,10 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.row()["conditions"][0]["result"], "met")
         self.assertEqual(self.row()["conditions"][0]["sources"][1]["owner"], "ops")
         self.cli(*args, "--resolve-fact", "days=connector-1:0")
-        self.assertEqual(self.row()["conditions"][0]["result"], "not met")
+        self.assertEqual(
+            self.row()["conditions"][0]["result"], "unknown"
+        )  # Connector alone cannot prove absence.
+        self.assertEqual(self.row()["deployment"], "mismatch")
 
     def test_receipt_and_handoff(self):
         self.fixture()

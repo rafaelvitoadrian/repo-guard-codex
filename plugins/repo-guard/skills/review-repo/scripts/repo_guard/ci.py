@@ -70,6 +70,9 @@ def ci(args):
         from .evidence import scope
 
         run["scope"] = scope(head, [], [], False)
+    from .lifecycle import classify, footprint
+
+    run.update(scope_check=footprint(run), sensitive=classify(run))
     assess(run)
     held = track(run, args, prefix, snapshot)
     blocked = gate(

@@ -24,8 +24,12 @@ case "$1" in
       python3 -IB "$cli" draft latest --select all --verify-patches --revise --max-output 4096 "${common[@]}" > "$RUNNER_TEMP/patch.log" || rc=$?
       if [[ "$rc" != 0 && "$rc" != 3 ]]; then exit "$rc"; fi
       if [[ "$rc" == 3 ]]; then echo "::warning::Some proposals were not approved. Inspect PATCH_STATUS.md."; fi
-      python3 -IB "$cli" check-worktree latest
       python3 -IB "$cli" export latest "$RUNNER_TEMP/patch-review"
+      if [[ "$rc" == 3 ]] && ! python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("patch") else 1)' "$RUNNER_TEMP/patch-review/report.json"; then
+        echo "::notice::Review completed with no approved proposals."
+        exit 0
+      fi
+      python3 -IB "$cli" check-worktree latest
       python3 -I - "$REPO_GUARD_HOME" "$RUNNER_TEMP/patch-review" <<'PY'
 import shutil,sys
 from pathlib import Path

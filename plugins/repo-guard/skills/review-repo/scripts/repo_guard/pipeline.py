@@ -35,6 +35,16 @@ def verify(args):
         if not files:
             raise ValueError("Required reports unavailable")
         run = runs.start(files, revision, base, "deep")
+    run["mode"] = "panel"
+    if run["sensitive"]:
+        # Withhold the entire mixed report. Never send these entries to a model in CI.
+        gate(run, args.fail_on, args.min_confidence)
+        run["ci_result"] = {"exit_code": 2, "incomplete": True, "withheld": True}
+        runs.checkpoint(run)
+        from .reports import export
+
+        export(target, runs.public(run))
+        return 2
     if base:
         from .inputs import delta
 

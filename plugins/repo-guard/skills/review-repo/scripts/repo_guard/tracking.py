@@ -15,13 +15,27 @@ def track(run, args, prefix, snapshot):
     if number:
         cache = root() / f"pr-{number}-{digest(prefix.encode())[:12]}.json"
         if cache.exists():
-            earlier = json.loads(cache.read_text())["entries"]
+            stored = json.loads(cache.read_text())
+            if stored.get("base") == run.get("base"):
+                earlier = stored["entries"]
+        if getattr(args, "history_author", None):
+            remote, gaps = earlier_comments(number, args.history_author, run["rev"])
+            if gaps:
+                raise ValueError(
+                    "Trusted PR history incomplete. Retrieve original revisions and re-run before publishing"
+                )
+            earlier.update(remote)
+            run["previous_reviews"] = {
+                "matched": len(remote),
+                "unavailable": gaps,
+                "author": args.history_author,
+            }
     if getattr(args, "prior_head", None):
         prior = commit(args.prior_head)
         if prior != run["rev"]:
             old = snapshot(prior, prefix, args.effort)
             files = tree(prior)
-            earlier = {r["id"]: record(r, files, prior) for r in old["rows"]}
+            earlier.update({r["id"]: record(r, files, prior) for r in old["rows"]})
     if cache is None and not earlier:
         return []
     files = tree(run["rev"])
@@ -48,7 +62,9 @@ def track(run, args, prefix, snapshot):
             hold.append(item)
     if cache:
         cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        save(cache, {"revision": run["rev"], "entries": active})
+        save(
+            cache, {"revision": run["rev"], "base": run.get("base"), "entries": active}
+        )
     run["tracking"] = {
         "open": sorted(active),
         "held": [i["id"] for i in hold],
@@ -142,3 +158,71 @@ def baseline(run, prior):
         ):
             legacy.append(row["id"])
     run["legacy"] = sorted(legacy)
+
+
+def earlier_comments(number, login, head):
+    """Rebuild anchors from prior reviews, never accept executable text from comments."""
+    import re
+    import subprocess
+
+    from .inputs import git, safe_path
+
+    if not re.fullmatch(r"[a-zA-Z0-9-]{1,60}(?:\[bot\])?", login) or number < 1:
+        raise ValueError("Explicit trusted review author required")
+    endpoint = f"repos/{{owner}}/{{repo}}/pulls/{number}/comments?per_page=100"
+    raw = subprocess.check_output(
+        ["gh", "api", "--paginate", "--slurp", endpoint], timeout=45
+    )
+    if len(raw) > 16 * 1024 * 1024:
+        raise ValueError("Too much PR history")
+    result = {}
+    seen = {}
+    unavailable = 0
+    for page in json.loads(raw):
+        for c in page:
+            if (
+                c["user"]["login"] != login
+                or c.get("in_reply_to_id")
+                or c.get("side") != "RIGHT"
+            ):
+                continue
+            match = re.search(
+                r"<!-- repo-guard(?:-verified)?:([0-9a-f]{40}):([0-9a-f]{16}) -->\s*$",
+                c["body"],
+            )
+            if not match:
+                continue
+            sha, fid = match.groups()
+            if (
+                c.get("original_commit_id") != sha
+                or not c.get("original_line")
+                or sha == head
+            ):
+                continue
+            path = safe_path(c["path"])
+            if sha not in seen:
+                if len(seen) >= 100:
+                    raise ValueError("Limit of 100 historical revisions")
+                try:
+                    git("cat-file", "-e", sha + "^{commit}")
+                except subprocess.CalledProcessError:
+                    unavailable += 1
+                    continue
+                seen[sha] = tree(sha)
+            severity = re.search(
+                r"\*\*(critical|high|medium|low|info|unknown)\*\*", c["body"]
+            )
+            if not severity or path not in seen[sha]:
+                unavailable += 1
+                continue
+            result[fid] = record(
+                {
+                    "id": fid,
+                    "path": path,
+                    "line": int(c["original_line"]),
+                    "severity": severity[1],
+                },
+                seen[sha],
+                sha,
+            )
+    return result, unavailable

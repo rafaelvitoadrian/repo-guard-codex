@@ -27,12 +27,14 @@ def suggest(args):
 
 
 def suggest_pr(args):
-    """Only single-line replacements from the exact accepted Git bundle."""
+    """Render exact, reviewed blocks and withhold unsafe or out-of-diff replacements."""
     from .inputs import digest, git
     from .integration import publish_comments
     from .pull import ensure_local, refs
 
     run = runs.read(args.run)
+    if run.get("sensitive"):
+        raise ValueError("Sensitive PR feedback withheld")
     allowed = "validated / accepted"
     if args.panel_approved:
         if run.get("ci_result", {}).get("incomplete", True):
@@ -46,6 +48,8 @@ def suggest_pr(args):
     base = git("merge-base", base, head).decode().strip()
     rows = {r["id"]: r for r in run["rows"]}
     planned = []
+    withheld = []
+    files = tree(head)
     for name, fid in zip(
         sorted(n for n in run["patch"]["files"] if n.startswith("SEC-")),
         run["patch"]["order"],
@@ -62,32 +66,7 @@ def suggest_pr(args):
                 rf"Repo-Guard: {fid}\nRevision: {head}\nAttempt: [1-9][0-9]*", header
             ):
                 raise ValueError("Unexpected patch header")
-        # Require canonical output, including paths, without other changes.
-        removed = [
-            v[1:]
-            for v in text.splitlines()
-            if v.startswith("-") and not v.startswith("--- ")
-        ]
-        added = [
-            v[1:]
-            for v in text.splitlines()
-            if v.startswith("+") and not v.startswith("+++ ")
-        ]
-        if (
-            len(removed) != 1
-            or len(added) != 1
-            or "\x60" in added[0]
-            or redact(text) != text
-        ):
-            raise ValueError("Only redaction-free single-line replacements supported")
-        old = blob(tree(head)[path]).decode()
-        lines = old.splitlines(True)
-        n = rows[fid]["line"]
-        if not n or lines[n - 1] != removed[0] + "\n":
-            raise ValueError("Replacement must match reported line")
-        lines[n - 1] = added[0] + "\n"
-        if patch_text(path, old, "".join(lines)) != text:
-            raise ValueError("Only canonical single-file proposals are supported")
+        old = blob(files[path]).decode()
         diff = git(
             "--literal-pathspecs",
             "diff",
@@ -99,27 +78,121 @@ def suggest_pr(args):
             "--",
             path,
         )
-        if not any(
-            int(start) <= n < int(start) + int(size or b"1")
+        spans = [
+            range(int(start), int(start) + int(size or 1))
             for start, size in re.findall(
                 rb"^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE
             )
-        ):
-            raise ValueError("Reported line not in PR diff")
-        tag = f"<!-- repo-guard-suggestion:{head}:{fid} -->"
-        body = (
-            "Repo Guard · "
-            + fid
-            + "\n\n\x60\x60\x60suggestion\n"
-            + added[0]
-            + "\n\x60\x60\x60\n"
-            + tag
-        )
-        planned.append({"path": path, "line": n, "side": "RIGHT", "body": body})
-    if len(planned) > 20:
-        raise ValueError("Maximum 20 suggestions")
+        ]
+        try:
+            items = blocks(path, old, text, spans, rows[fid]["line"], head, fid)
+            if len(items) + len(planned) > 20:
+                raise ValueError("GitHub inline limit")
+            if any(
+                item["path"] == v["path"]
+                and item.get("start_line", item["line"]) <= v["line"]
+                and v.get("start_line", v["line"]) <= item["line"]
+                for item in items
+                for v in planned
+            ):
+                raise ValueError("Overlapping ranges")
+            planned.extend(items)
+        except ValueError as exc:
+            withheld.append(f"{fid} · {exc} · inspect the approved bundle privately")
     import json
 
-    print(json.dumps(planned, indent=2))
+    print(json.dumps({"suggestions": planned, "fallback": withheld}, indent=2))
     if args.publish:
-        publish_comments(run, args.number, planned)
+        summary = (
+            "Repo Guard · "
+            + str(len(planned))
+            + " inline suggestions. Review the fixes before applying."
+        )
+        if withheld:
+            import os
+
+            summary += "\n\n" + "\n".join(withheld)
+            slug = os.getenv("GITHUB_REPOSITORY", "")
+            run_id = os.getenv("GITHUB_RUN_ID", "")
+            if (
+                os.getenv("GITHUB_ACTIONS") == "true"
+                and re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", slug)
+                and re.fullmatch(r"[0-9]{1,24}", run_id)
+            ):
+                summary += f"\n\nCheck [workflow artifacts](https://github.com/{slug}/actions/runs/{run_id}) for PATCH_INDEX.md once the approved upload finishes."
+            else:
+                summary += (
+                    "\n\nRefer to PATCH_INDEX.md locally. No attachment uploaded."
+                )
+        publish_comments(run, args.number, planned, summary, "fixes")
+
+
+def blocks(path, old, text, spans, reported, head, fid):
+    """Reconstruct one file and require a canonical round trip before suggesting any block."""
+    import unicodedata
+
+    if (
+        not reported
+        or redact(text) != text
+        or "[REDACTED]" in text
+        or any(
+            unicodedata.category(c) in ("Cc", "Cf") and c not in "\n\t" for c in text
+        )
+    ):
+        raise ValueError("Content not suitable for inline review")
+    data = text.splitlines(True)
+    if data[:2] != ["--- a/" + path + "\n", "+++ b/" + path + "\n"]:
+        raise ValueError("Expected a single canonical file")
+    before = old.splitlines(True)
+    result = []
+    planned = []
+    pos = 0
+    i = 2
+    while i < len(data):
+        hunk = re.fullmatch(r"@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@\n", data[i])
+        if not hunk or not pos <= int(hunk[1]) - 1 <= len(before):
+            raise ValueError("Incompatible patch hunk")
+        first = int(hunk[1]) - 1
+        result.extend(before[pos:first])
+        pos = first
+        i += 1
+        while i < len(data) and not data[i].startswith("@@ "):
+            if data[i].startswith(" "):
+                result.append(data[i][1:])
+                pos += 1
+                i += 1
+                continue
+            start = pos + 1
+            while i < len(data) and data[i].startswith("-"):
+                pos += 1
+                i += 1
+            added = []
+            while i < len(data) and data[i].startswith("+"):
+                added.append(data[i][1:])
+                i += 1
+            if (
+                not added
+                or start > pos
+                or not any(start in s and pos in s for s in spans)
+            ):
+                raise ValueError("Replacement outside PR lines or unsupported hunk")
+            body = "".join(added)
+            if "\x60" in body or len(body) > 16000:
+                raise ValueError("Replacement cannot be displayed safely")
+            result.extend(added)
+            marker = f"<!-- repo-guard-suggestion:{head}:{fid}:{start}-{pos} -->"
+            entry = {
+                "path": path,
+                "line": pos,
+                "side": "RIGHT",
+                "body": f"Repo Guard · {fid}\n\n\x60\x60\x60suggestion\n{body}\x60\x60\x60\n{marker}",
+            }
+            if start != pos:
+                entry.update(start_line=start, start_side="RIGHT")
+            planned.append(entry)
+    result.extend(before[pos:])
+    if patch_text(path, old, "".join(result)) != text or not any(
+        p.get("start_line", p["line"]) <= reported <= p["line"] for p in planned
+    ):
+        raise ValueError("Patch does not match this finding at HEAD")
+    return planned

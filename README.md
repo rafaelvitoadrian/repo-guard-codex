@@ -1,6 +1,6 @@
 # Repo Guard untuk Codex
 
-**Versi 7.0.0** · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
+**Kandidat 8.0.0-rc.1** · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
 
 Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa laporan keamanan yang sudah tersedia, dan meninjau patch tanpa mengubah kode asli. Implementasi ini independen dan tidak terhubung dengan Claude Security. Repo Guard tidak berburu kerentanan baru secara otomatis.
 
@@ -8,11 +8,11 @@ Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa lapora
 - **CLI Python** mengimpor laporan, memeriksa lokasi di Git, menyimpan riwayat, membandingkan hasil dan memvalidasi patch. Perintah `triage`, `panel`, `batch`, `reverify`, `ci-review`, `private-export` dan `draft` memanggil model ketika memakai `--send`. Perintah `pr`, `hosted`, `review-pr --publish` dan `suggest-pr` mengakses GitHub.
 - **GitHub Action** membandingkan laporan yang masuk ke Git, memberi ringkasan di halaman run, dan menyediakan artefak bila runner tersedia.
 
-[Alur v7](#alur-v7) · [38 sasaran dan batas v7](docs/V7.md) · [Prompt lengkap](#dari-laporan-sampai-patch) · [Integrasi cloud](#provider-tambahan-dan-oidc) · [Provider dan biaya](#provider-biaya-dan-isolasi) · [Persetujuan patch](#tes-regresi-dan-persetujuan-patch) · [Integrasi](#gate-code-scanning-dan-oidc)
+[Alur v8](#alur-v8) · [38 sasaran dan batas v7](docs/V7.md) · [Prompt lengkap](#dari-laporan-sampai-patch) · [Integrasi cloud](#provider-tambahan-dan-oidc) · [Provider dan biaya](#provider-biaya-dan-isolasi) · [Persetujuan patch](#tes-regresi-dan-persetujuan-patch) · [Integrasi](#gate-code-scanning-dan-oidc)
 
 ## 1. Install di Codex
 
-Gunakan Codex CLI yang mendukung `codex plugin`, Git, dan Python 3.9+. Pastikan Git di terminalmu sudah punya akses baca ke repo privat ini.
+Gunakan Codex CLI yang mendukung `codex plugin`, Git, dan Python 3.9+. Pastikan Git di terminalmu sudah punya akses baca ke repo ini. Untuk menguji kandidat v8 dari ZIP, gunakan petunjuk instalasi lokal. Instalasi dari GitHub mengikuti versi yang ada di branch utama.
 
 **Instalasi pertama**
 
@@ -29,7 +29,7 @@ codex plugin add repo-guard@rafael-tools
 codex plugin list
 ```
 
-Pastikan `repo-guard@rafael-tools` berstatus `installed, enabled` dengan versi 7.0.0. Jika marketplace kamu berasal dari folder lokal, perbarui folder itu dengan `git pull --ff-only` atau ekstrak ZIP terbaru, lalu jalankan kembali `codex plugin add repo-guard@rafael-tools`.
+Pastikan `repo-guard@rafael-tools` berstatus `installed, enabled` dan periksa nomor versinya. Jika marketplace kamu berasal dari folder lokal, perbarui folder itu dengan `git pull --ff-only` atau ekstrak ZIP terbaru, lalu jalankan kembali `codex plugin add repo-guard@rafael-tools`.
 
 <details>
 <summary>Instalasi lokal dari clone atau ZIP</summary>
@@ -42,6 +42,13 @@ codex plugin add repo-guard@rafael-tools
 ```
 
 </details>
+
+Untuk memeriksa kandidat langsung dari root repo plugin tanpa menginstal, gunakan
+
+```bash
+python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py --version
+python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py start
+```
 
 ## 2. Cara menggunakan
 
@@ -60,7 +67,7 @@ Jalankan Repo Guard
 - **Vulnerability Triage** — urutkan dan verifikasi temuan dalam laporan JSON atau SARIF.
 - **Suggest Patches** — siapkan usulan dari review terverifikasi di revisi yang sama.
 
-Untuk mencoba alur baru, langsung [tempel prompt v7](#prompt-siap-pakai). Jika menu tidak muncul, pilih skill `review-repo` dari menu `$`. Nama mode adalah instruksi percakapan. Kamu juga bisa langsung menggunakan satu prompt berikut.
+Untuk mencoba alur baru, langsung [tempel prompt v8](#prompt-siap-pakai). Jika menu tidak muncul, pilih skill `review-repo` dari menu `$`. Nama mode adalah instruksi percakapan. Kamu juga bisa langsung menggunakan satu prompt berikut.
 
 | Tujuan | Prompt |
 | --- | --- |
@@ -75,14 +82,27 @@ Untuk mencoba alur baru, langsung [tempel prompt v7](#prompt-siap-pakai). Jika m
 
 Ganti nomor PR dan lokasi laporan sesuai project. Tanpa laporan, review desain masih dapat berjalan. Jika agen verifikasi independen tidak tersedia, temuan tetap menunggu review dan patch tidak diterbitkan sebagai terverifikasi.
 
-## Alur v7
+## Alur v8
 
-[38 sasaran v7](docs/V7.md) · [Tes v7](tests/test_v7.py) · [Riwayat v6](docs/V6.md) · [Pengaturan Actions](#otomatisasi-v7)
+[Panduan v8](docs/V8.md) · [Tes v8](tests/test_v8.py) · [38 sasaran v7](docs/V7.md) · [Tes v7](tests/test_v7.py) · [Riwayat v6](docs/V6.md) · [Pengaturan Actions](#otomatisasi-v8)
+
+### Mulai dari laporan yang sudah tersedia
+
+Sesudah [memasang CLI](#3-cli-dan-dashboard), buka folder proyek. Empat perintah ini berjalan lokal. Periksa daftar dokumen dan ganti `POLICY.md` dengan file terlacak yang sesuai.
+
+```bash
+repo-guard start
+repo-guard triage reports
+repo-guard triage reports --source --doc POLICY.md --rounds 2
+repo-guard usage
+```
+
+Tanpa Git, gunakan `triage reports` untuk metadata saja. Pilih `--retention results --results-dir hasil-baru` jika tidak membutuhkan resume. Lihat [panduan v8](docs/V8.md) untuk verifikasi, bukti tambahan, patch, migrasi dan izin. Hanya tambahkan `--send` setelah menyetujui data serta biaya.
 
 ### Prompt siap pakai
 
 ```text
-Jalankan Repo Guard v7 di HEAD. Petakan arsitektur dan batas kepercayaan.
+Jalankan Repo Guard v8 di HEAD. Petakan arsitektur dan batas kepercayaan.
 Impor laporan JSON atau SARIF dari reports/ dan gunakan POLICY.md sebagai
 bukti bila tersedia. Periksa temuan lama yang masih relevan.
 Tunjukkan file yang akan dikirim untuk verifikasi lintas file.
@@ -110,7 +130,7 @@ Perintah ketiga menampilkan pratinjau. Periksa data sebelum menggunakan `--send`
 ```bash
 repo-guard triage reports --doc POLICY.md --source --radius 8 --effort auto --agents 3 --budget 200000 --live --send
 repo-guard show latest
-repo-guard export latest ./hasil-review-v7
+repo-guard export latest ./hasil-review-v8
 ```
 
 `--agents` membatasi paralelisme keseluruhan. Panel adaptif meminta tiga sampai lima suara per ID dan hanya mengambil keputusan bulat. `--budget` memakai estimasi token saat menerima pekerjaan, sehingga tagihan sesungguhnya bisa berbeda. Gunakan ID run yang dicetak bila ada beberapa review aktif. Pilih folder ekspor baru setiap kali.
@@ -119,7 +139,7 @@ Buka `VERIFIED.md` atau `verified.sarif` untuk hasil terverifikasi. Untuk pemros
 
 ### Bukti tambahan dan deployment
 
-Perintah pertama berikut menampilkan pratinjau. Gunakan hanya file Git yang boleh dikirim secara penuh. `--read` memperbolehkan masing-masing reviewer meminta bukti tambahan. `--expand` memperluas cuplikan sumber bila bukti belum cukup. Putaran kedua ini dibatasi satu kali per peran. Perintah kedua menggunakan kuota model dan membuka dashboard di terminal interaktif.
+Perintah pertama berikut menampilkan pratinjau. Gunakan hanya file Git yang boleh dikirim secara penuh. `--read` memperbolehkan masing-masing reviewer meminta bukti tambahan. `--expand` memperluas cuplikan sumber bila bukti belum cukup. Gunakan `--rounds 1` sampai `4`, default dua putaran per peran termasuk putaran awal. Untuk bagian file gunakan `--excerpt docs/policy.md:10-25`. Perintah kedua menggunakan kuota model dan membuka dashboard di terminal interaktif.
 
 ```bash
 repo-guard triage reports --source --expand --read POLICY.md
@@ -142,7 +162,7 @@ repo-guard show latest
 
 Periksa `PRECONDITIONS.md` dan `citations` dalam `report.json`. Jika penanggung jawab mengonfirmasi bahwa `deploy.json` menjadi acuan, ulangi triase dengan tambahan `--resolve-fact days=deploy.json:0`. Nilai yang bertentangan ditahan sampai sumbernya dipilih. CLI memakai deklarasi Git atau ekspor lokal. Verifikasi konfigurasi produksi secara terpisah.
 
-Untuk pemeriksaan privasi tambahan, jalankan `repo-guard private-export latest --output hasil-privat`. Periksa teks yang akan dikirim. Tambahkan `--send` hanya setelah menyetujui biaya dan isi pratinjau. Salinan baru memakai hasil pemeriksaan untuk menyembunyikan bidang yang ditandai tanpa mengubah jurnal asli. Tetap periksa hasil sebelum membagikannya.
+Untuk pemeriksaan privasi tambahan, jalankan `repo-guard private-export latest --output hasil-privat`. Periksa teks yang akan dikirim. Tambahkan `--send` hanya setelah menyetujui biaya dan isi pratinjau. Salinan baru memakai hasil pemeriksaan untuk menyembunyikan bidang yang ditandai tanpa mengubah isi laporan asli. Penggunaan model dicatat di jurnal. Tetap periksa hasil sebelum membagikannya.
 
 ### Memantau review
 
@@ -154,7 +174,7 @@ repo-guard dashboard latest --theme light --ascii --reduced-motion
 repo-guard session latest --follow --seconds 30
 ```
 
-Gunakan `session latest --follow --seconds 0` sampai dihentikan, atau `repo-guard remind` untuk memantau perubahan referensi remote setelah push atau fetch. Dashboard tersedia di terminal dan HTML lokal. Di Codex, minta ringkasan sesi. Peta menunjukkan rentang baris yang dibagikan ke agen.
+Gunakan `session latest --follow --seconds 0` sampai dihentikan, atau `repo-guard remind` untuk memantau perubahan referensi remote setelah push yang terekam di reflog. Fetch biasa tidak memicu pengingat. Dashboard tersedia di terminal dan HTML lokal. Di Codex, minta ringkasan sesi. Peta menunjukkan rentang baris yang dibagikan ke agen.
 
 Tekan `?` untuk bantuan, Enter untuk rincian, Esc untuk kembali, `p` untuk jeda, `r` untuk lanjut dan `x` untuk membatalkan pekerjaan berikutnya. Padanan CLI adalah `repo-guard control latest pause`, `repo-guard control latest resume` dan `repo-guard control latest cancel`. Permintaan yang sudah berjalan dapat selesai dan tetap memakai kuota. Setelah pembatalan, jalankan `control latest resume` lalu `batch latest --source --adaptive --send` untuk sisa entri. Pertahankan opsi model dan bukti yang sama jika menambahkan `--resume-agents`. Impor yang terhenti bisa dilanjutkan dengan `repo-guard resume latest`.
 
@@ -212,7 +232,7 @@ Tandai `repo-guard patches latest --mark accepted` hanya setelah kamu meninjau d
 - `--memory-mib 1024` pada `--sealed` membutuhkan systemd user scope dan cgroup v2. Jika isolasi atau pembatasan gagal, perintah berhenti.
 - `repo-guard hosted --onboard`, `hosted --status` dan `hosted --alert 42` membantu koneksi GitHub Code Scanning melalui `gh`.
 
-### Otomatisasi v7
+### Otomatisasi v8
 
 [Workflow](.github/workflows/repo-guard.yml) memisahkan gate laporan dari sesi model. Saat membandingkan dengan `--base`, temuan identik pada baris yang tetap sama masuk `legacy`. Gunakan `--include-legacy` di CLI jika seluruh riwayat harus memengaruhi gate. Perubahan severity dan lokasi yang tidak cocok tetap dinilai. Pada PR, `--prior-head` mempertahankan temuan yang hilang jika baris sumber masih ada.
 
@@ -221,7 +241,7 @@ Tandai `repo-guard patches latest --mark accepted` hanya setelah kamu meninjau d
 | `REPO_GUARD_AI` | Default mati. `true` mengaktifkan job `reviewers` di environment `repo-guard-ai`. Lindungi environment dengan persetujuan dan pembatasan branch. |
 | `REPO_GUARD_PROVIDER` dan `REPO_GUARD_MODEL` | Pilih `openai` atau `anthropic` dan isi nama model yang tersedia. Simpan `OPENAI_API_KEY` atau `ANTHROPIC_API_KEY` sebagai secret jika memakai API key. |
 | `REPO_GUARD_FIXES` | Default mati. `true` mengaktifkan tahap usulan dan panel patch sesudah review lengkap, tanpa menerapkan diff. |
-| `REPO_GUARD_INLINE` dan `REPO_GUARD_SUGGEST` | Default mati. Aktifkan inline untuk komentar PR. Aktifkan juga AI, fixes dan suggest agar saran satu baris yang disetujui panel dapat dipublikasikan secara otomatis. |
+| `REPO_GUARD_INLINE` dan `REPO_GUARD_SUGGEST` | Default mati. Aktifkan inline untuk komentar PR. Aktifkan juga AI, fixes dan suggest agar saran satu atau beberapa baris yang disetujui panel dapat dipublikasikan secara otomatis. |
 | `REPO_GUARD_AGENTS`, `REPO_GUARD_BUDGET`, `REPO_GUARD_REASONING` | Default 3 sesi paralel dan estimasi 200.000 token. Kosongkan reasoning untuk Anthropic. |
 | `REPO_GUARD_FORKS` dan `REPO_GUARD_BOTS` | Fork hanya menjalankan pemeriksaan lokal, atau ditolak dengan `deny`. Daftar login bot tepercaya dipisah koma. |
 | `REPO_GUARD_DRAFTS` | `true` mengikutkan draft PR. Default menunggu ready for review. |
@@ -229,7 +249,7 @@ Tandai `repo-guard patches latest --mark accepted` hanya setelah kamu meninjau d
 
 Job `metadata` memeriksa laporan di Git. Ketika review model aktif, job `reviewers` menentukan ambang menggunakan severity efektif. Job `reports` menggabungkan status pemeriksaan. Job `fixes` memeriksa SHA-256 laporan, kelengkapan dan commit sebelum memprosesnya. Kedua job model mewajibkan sandbox Linux. Gunakan `repo-guard review-pr latest 42` untuk melihat komentar dari run `ci-review --base ...` sebelum publikasi. Lihat [keluaran composite action](action.yml) termasuk `verdict`, `skipped`, `report_sha256`, `receipt` dan jumlah per severity.
 
-Atur variabel di tingkat repository. Job `reviewers` memerlukan bukti yang memadai dan menolak putusan yang tidak lengkap. Perbarui [kebijakan review](.github/review-policy.md) pada branch tepercaya sesuai proyek. Tahap usulan mengunggah patch privat ke artefak Actions selama tiga hari. Aktifkan hanya jika pihak yang bisa membaca artefak juga diizinkan membaca kode tersebut.
+Atur variabel di tingkat repository. Job `reviewers` memerlukan bukti yang memadai dan menolak putusan yang tidak lengkap. Perbarui [kebijakan review](.github/review-policy.md) pada branch tepercaya sesuai proyek. Tahap usulan menyimpan patch di artefak Actions selama tiga hari. Artefak pada repo publik dapat dibaca pihak lain. Aktifkan hanya jika pihak yang bisa membaca artefak juga diizinkan membaca kode tersebut.
 
 Untuk federasi Anthropic, konfigurasi aturan yang membatasi issuer, repository, environment dan audience GitHub OIDC. Isi `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_FEDERATION_RULE_ID`, `REPO_GUARD_OIDC_AUDIENCE` dan bila diperlukan `ANTHROPIC_SERVICE_ACCOUNT_ID`. Workflow memasang SDK Python resmi. Untuk CLI lokal, pasang `python3 -m pip install '.[federation]'` dari clone dan arahkan `ANTHROPIC_IDENTITY_TOKEN_FILE` ke assertion yang masih berlaku. Jika pertukaran token gagal, review ikut gagal.
 
@@ -381,7 +401,7 @@ Mulai dengan plugin di sesi Codex baru. Untuk mengikuti contoh terminal, pasang 
 ### Dari laporan sampai patch
 
 ```text
-Jalankan Repo Guard v7 dengan Vulnerability Triage untuk reports/ di HEAD.
+Jalankan Repo Guard v8 dengan Vulnerability Triage untuk reports/ di HEAD.
 Gunakan POLICY.md jika tersedia. Tampilkan lokasi dan prasyarat deployment,
 minta penilaian severity terpisah untuk setiap reviewer, dan kelompokkan
 bukti yang sama. Tunjukkan progres review di sesi ini.
@@ -439,7 +459,7 @@ Perintah ini membuka run baru dan menyiapkan batch khusus temuan lama. Temuan te
 
 - Reviewer memberikan severity secara terpisah dari keputusan. Gunakan `severity` di tiap objek triage dan verifier pada keputusan manual. Nilai yang didukung adalah `unknown`, `info`, `low`, `medium`, `high` atau `critical`. Jika ada minimal dua rating, prioritas maksimum yang bisa diberikan harus didukung sedikitnya dua reviewer. Jika hasil terverifikasi belum memiliki rating efektif, gate kembali memakai severity sumber.
 - Berikan vektor CVSS 4.0 melalui `cvss_vector` pada entri JSON atau `properties.cvss_vector` di SARIF. Repo Guard menghitung skor dan kategori dengan `cvss==3.6`. Jika modul tidak tersedia, vektor disimpan sebagai belum dihitung. Periksa dengan `doctor`. Nilai CVSS tidak dibuat dari label severity.
-- Jika produsen tidak memberi `root_cause`, kesamaan aturan dan himpunan alasan independen yang lengkap dapat mengelompokkan entri terverifikasi. Untuk aturan dan komponen yang sama, v7 juga membandingkan konsep serta angka yang disepakati reviewer. Periksa tiap lokasi sebelum menyatukan perbaikan.
+- Jika produsen tidak memberi `root_cause`, kesamaan aturan dan himpunan alasan independen yang lengkap dapat mengelompokkan entri terverifikasi. Untuk aturan dan komponen yang sama, Repo Guard juga membandingkan konsep serta angka yang disepakati reviewer. Periksa tiap lokasi sebelum menyatukan perbaikan.
 - Hasil `unsupported` yang disepakati disimpan dengan suppression eksternal di SARIF. Entri `needs-review` tetap terlihat. Dukungan suppression berbeda antarpenampil.
 
 | Berkas tambahan | Isi |
@@ -458,7 +478,7 @@ repo-guard suggest-patches latest --edits usulan
 repo-guard patches latest --show
 ```
 
-Perintah pertama menampilkan ID yang terverifikasi. Skill Codex dapat menulis **isi penuh file sesudah koreksi** ke `usulan/ID_TEMUAN.txt` dalam lokasi privat. Perintah kedua membuat diff dari file itu, memeriksa kesetaraan dan reversibilitas, lalu menyimpan paket pending. HEAD dapat berupa turunan jika file terkait tetap sama. Untuk perubahan lintas file atau berurutan, gunakan [edit JSON](#menyiapkan-patch). Untuk nama file khusus, gunakan seri manual pada [langkah 6](#6-verifikasi-dan-patch).
+Perintah pertama menampilkan ID yang terverifikasi. Skill Codex dapat menulis **isi penuh file sesudah koreksi** ke `usulan/ID_TEMUAN.txt` dalam lokasi privat. Perintah kedua membuat diff dari file itu, memeriksa kesetaraan dan reversibilitas, lalu menyimpan paket pending. Untuk hasil triase, buat perubahan pada HEAD yang sama. Untuk laporan Git biasa, HEAD dapat berupa turunan jika file terkait tetap sama. Pastikan file terpilih bersih saat review dan saat membuat usulan. Untuk perubahan lintas file atau berurutan, gunakan [edit JSON](#menyiapkan-patch). Untuk nama file khusus, gunakan seri manual pada [langkah 6](#6-verifikasi-dan-patch).
 
 ```bash
 repo-guard doctor --sandbox
@@ -482,7 +502,7 @@ repo-guard suggest-pr ID_RUN_PATCH 42
 
 `hosted` menggunakan `gh` dengan izin baca GitHub Code Scanning. Impor mencocokkan SHA dari instance terbaru tiap alert terbuka dan membuat run baru. Contoh `suggest-pr` berdiri sendiri. Gunakan ID run patch yang sudah diterima saat memanggil `suggest-pr` jika `latest` berubah.
 
-`suggest-pr` membuat pratinjau GitHub suggestion untuk patch yang sudah diterima pada HEAD PR yang sama. Hanya penggantian satu baris pada baris berubah yang didukung, maksimal 20, dengan diff kanonis dari `suggest-patches`. Tinjau privasi isinya. Tambahkan `--publish` hanya untuk benar-benar mengirim review. Tidak ada perubahan yang diterapkan otomatis.
+`suggest-pr` membuat pratinjau GitHub suggestion untuk patch yang sudah diterima pada HEAD PR yang sama. Penggantian satu atau beberapa baris harus berada sepenuhnya dalam diff PR. Batasnya 20 saran. Tinjau ringkasan untuk blok yang tidak dapat ditampilkan. Tinjau privasi isinya. Tambahkan `--publish` hanya untuk benar-benar mengirim review. Tidak ada perubahan yang diterapkan otomatis.
 
 Review `pr` menyimpan daftar unresolved per PR secara lokal. Workflow memakai `prior-head` untuk memeriksa push sebelumnya pada event synchronize. Temuan pada baris yang sama dapat tetap memblokir meskipun laporan baru tidak menyebutkannya dan baris lain telah berubah. Perubahan di baris terkait diberi tanda perlu diperiksa lagi. Gunakan `ci --prior-head SHA_LAMA --fail-on high` untuk menguji. Workflow juga menjalankan job reports pada `merge_group` dengan kode pemeriksa dari base SHA. Aktifkan check wajib di ruleset untuk memberlakukan gate.
 
@@ -743,7 +763,7 @@ python3 -B -m unittest discover -s tests -v
 bash tests/smoke.sh
 bash tests/action.sh
 # Linux dengan bubblewrap
-RG_BWRAP_TESTS=1 python3 -B -m unittest discover -s tests -p test_v7.py -v
+RG_BWRAP_TESTS=1 python3 -B -m unittest discover -s tests -v
 bash tests/isolation.sh
 ```
 

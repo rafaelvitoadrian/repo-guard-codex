@@ -3,6 +3,38 @@
 from .inputs import digest
 
 
+def patch_state(run, row):
+    fid = row["id"]
+    patch = run.get("patch", {})
+    reason = run.get("patch_messages", {}).get(fid, "")
+    if row["status"] != "verified":
+        return "unconfirmed"
+    if fid in patch.get("order", []):
+        if patch.get("decision") == "rejected":
+            return "rejected"
+        if patch.get("panel") == "reject":
+            return "declined"
+        tests = [patch.get("automatic_tests", {}), *patch.get("regressions", [])]
+        if any(t.get("after") not in (0, None) for t in tests):
+            return "test-failed"
+        if patch.get("panel") == "needs-review":
+            return "incomplete"
+        if not any(t.get("after") == 0 and not t.get("part") for t in tests):
+            return "untested"
+        return patch.get("decision", "pending")
+    if "HEAD" in reason:
+        return "stale"
+    if "Overlapping" in reason:
+        return "conflict"
+    if "Regression failed" in reason:
+        return "test-failed"
+    if "Combined" in reason:
+        return "combined-withheld"
+    if "declined" in reason:
+        return "declined"
+    return "incomplete" if reason else "pending"
+
+
 def extra_reports(folder, run, write, save, md):
     rows = run["rows"]
     conditions = [
@@ -26,11 +58,16 @@ def extra_reports(folder, run, write, save, md):
         fid = r["id"]
         conditions.append(f"## {fid} · {r.get('deployment', 'unknown')}")
         ctx = run.get("context", {})
-        for k, v in ctx.get("requires", {}).get(r["rule"], {}).items():
+        for k, v in r.get("required", {}).items():
             actual = ctx.get("facts", {}).get(k, "belum diketahui")
             conditions.append(
                 f"- {md(k)} · diperlukan {md(v)} · dinyatakan {md(actual)}"
             )
+        if not r.get("conditions"):
+            conditions.append("- Prasyarat tidak dicantumkan")
+        conditions.append(
+            f"- Lingkungan · {md(ctx.get('environment', 'belum diketahui'))}"
+        )
         for fact in r.get("conditions", []):
             conditions.append(
                 f"- {md(fact['key'])} · {fact['result']} · "
@@ -48,6 +85,17 @@ def extra_reports(folder, run, write, save, md):
         "Dihitung dari laporan yang tersedia. Angka file berasal dari inventaris Git.",
         "",
     ]
+    check = run.get("scope_check", {})
+    if check.get("sparse"):
+        coverage.append("Checkout parsial. Cakupan tidak lengkap.")
+    if not run["inputs"]:
+        coverage.append("Tidak ada laporan masukan.")
+    elif not rows:
+        coverage.append("Laporan tanpa entri dalam cakupan.")
+    for fid in check.get("unlocated", []):
+        coverage.append(f"- Lokasi belum terkonfirmasi · {fid}")
+    for fid in run["stamp"]["verification"]["incomplete"]:
+        coverage.append(f"- Panel belum lengkap · {fid}")
     for name, c in sorted(run.get("components_review", {}).items()):
         coverage.append(
             f"- {md(name)} · file {c['files']} · keputusan {c['reviewed']}/{c['entries']} · dikecualikan {c['excluded']} · {c['reason']}"
@@ -65,7 +113,7 @@ def extra_reports(folder, run, write, save, md):
                 if r["status"] == "verified"
                 else "Belum terverifikasi"
             )
-        notes.append(f"- {r['id']} · {md(reason)}")
+        notes.append(f"- {r['id']} · {patch_state(run, r)} · {md(reason)}")
     for p in run.get("panels", []):
         if p["kind"] == "patch" and p["result"] != "approve":
             for v in p["votes"]:
@@ -77,7 +125,7 @@ def extra_reports(folder, run, write, save, md):
         notes.append(md(patch["reason"]))
     write(folder / "PATCH_STATUS.md", "\n".join(notes) + "\n")
     receipt = {
-        "version": "7.0.0",
+        "version": "8.0.0-rc.1",
         "run": run["id"],
         "revision": run["rev"],
         "base": run.get("base"),
@@ -92,6 +140,8 @@ def extra_reports(folder, run, write, save, md):
         "resolutions": run.get("resolutions", {}),
         "conflicting_facts": run.get("conflicting_facts", []),
         "patch": patch.get("decision"),
+        "patch_status": {r["id"]: patch_state(run, r) for r in rows},
+        "supersedes": run.get("supersedes"),
         "patch_hashes": patch.get("files"),
         "coverage": run.get("coverage"),
         "verdicts": [

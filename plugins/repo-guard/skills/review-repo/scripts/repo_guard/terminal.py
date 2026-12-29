@@ -92,10 +92,15 @@ def content(run, page, paths, selected=None):
             time.strftime("%H:%M:%S", time.localtime(t)) + f"  {role:<24} {state}"
             for t, role, state in reversed(lines)
         ]
-    if page == "Patches" and patch:
+    if page == "Patches":
+        from .artifacts import patch_state
+
         return (
-            [f"{patch['decision']} · panel {patch.get('panel', 'pending')}"]
-            + [f"{name:<28} {sha[:16]}" for name, sha in patch["files"].items()]
+            [
+                f"{patch.get('decision', 'pending')} · panel {patch.get('panel', 'pending')}"
+            ]
+            + [f"{r['id']} · {patch_state(run, r)}" for r in rows]
+            + [f"{name:<28} {sha[:16]}" for name, sha in patch.get("files", {}).items()]
             + [
                 f"test {t['command'][:12]} · before {t['before']} → after {t['after']}"
                 for t in patch.get("regressions", [])
@@ -131,6 +136,8 @@ def fullscreen(key, options=None):
             or 0 < curses.baudrate() < 19200
         )
         theme = getattr(options, "theme", "auto")
+        if theme == "auto" and os.getenv("REPO_GUARD_THEME") in ("light", "dark"):
+            theme = os.getenv("REPO_GUARD_THEME")
         if theme == "auto" and os.getenv("COLORFGBG"):
             bg = os.environ["COLORFGBG"].split(";")[-1]
             if bg.isdigit():
@@ -147,7 +154,7 @@ def fullscreen(key, options=None):
         paths = {}
         while True:
             run = runs.read(key, False)
-            if index == 1 and run["rev"] != revision:
+            if index == 1 and run["rev"] != revision and run["rev"] != "unavailable":
                 paths = {}
                 revision = run["rev"]
                 selected = None
@@ -195,6 +202,44 @@ def fullscreen(key, options=None):
                 u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in usage
             )
             partial = "+" if any(not u for u in usage) else ""
+            if width < 75 or height < 10:
+                p = run.get("progress", {})
+                prices = [p.get("estimated_usd") for p in panels]
+                amount = sum(x for x in prices if x is not None)
+                price = (
+                    f"{amount:.4f}" + ("+" if None in prices else "")
+                    if any(x is not None for x in prices)
+                    else "?"
+                )
+                put(
+                    0,
+                    " REPO GUARD · " + stages[stage] + " · " + pages[index],
+                    curses.A_BOLD,
+                )
+                put(
+                    1,
+                    f" {p.get('completed', 0)}/{p.get('total', 0)} · {tokens}{partial} tokens · USD {price} · {p.get('stage', run['stage'])}",
+                )
+                items = content(run, pages[index], paths, selected) or ["—"]
+                pos = min(max(pos, 0), len(items) - 1)
+                for n, line in enumerate(
+                    textwrap.wrap(items[pos], width=max(5, width - 2))[
+                        : max(0, height - 3)
+                    ]
+                ):
+                    put(2 + n, " " + line)
+                put(height - 1, " Tab · j/k · q · resize for details", curses.A_REVERSE)
+                screen.refresh()
+                ch = screen.getch()
+                if ch in (ord("q"), ord("Q")):
+                    break
+                if ch in (9, curses.KEY_RIGHT, ord("l")):
+                    index, pos, selected = (index + 1) % len(pages), 0, None
+                if ch in (ord("j"), curses.KEY_DOWN):
+                    pos += 1
+                if ch in (ord("k"), curses.KEY_UP):
+                    pos -= 1
+                continue
             budget = panels[-1].get("budget") if panels else None
             put(
                 0,

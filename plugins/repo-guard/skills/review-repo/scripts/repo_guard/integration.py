@@ -47,6 +47,9 @@ def gate(run, threshold, minimum="any", source=True):
 
 def comments(run, number, publish, verified=False):
     """Only annotate new entries on added lines. Never include report text."""
+    if run.get("sensitive"):
+        print("PR feedback withheld for a sensitive report")
+        return []
     base = git("merge-base", run["base"], run["rev"]).strip().decode()
     added = set(run["delta"]["added"])
     cache = {}
@@ -90,12 +93,39 @@ def comments(run, number, publish, verified=False):
         if len(planned) >= 20:
             break
     print("Inline PR:", len(planned), "publishing" if publish else "preview")
-    if publish and planned:
-        publish_comments(run, number, planned)
+    summary = ""
+    if verified:
+        counts = run.get("feedback_counts", {})
+        summary = (
+            f"Repo Guard · {'blocked' if run['policy']['blocked'] else 'passed'} · threshold {run['policy']['threshold']} · "
+            f"{len(run['rows'])} verified · {len(run.get('legacy', []))} legacy · "
+            f"{len(run['rows']) - len(planned)} outside inline review · "
+            f"{len(run.get('tracking', {}).get('held', []))} retained · "
+            f"{counts.get('unsupported', 0)} unsupported.\n\n"
+        )
+        if run.get("patch"):
+            tests = run["patch"].get("automatic_tests", {})
+            summary += f"Approved by panel {len(run['patch']['order'])} · tests {tests.get('status', 'not run')} · {len(run.get('patch_messages', {}))} withheld. See PATCH_STATUS.md for reasons."
+        else:
+            summary += (
+                "No approved patch bundle for this stage. See the workflow receipt."
+            )
+        from collections import Counter
+
+        from .artifacts import patch_state
+
+        if run.get("patch_messages") or run.get("patch"):
+            counts = Counter(patch_state(run, row) for row in run["rows"])
+            summary += "\n\nPatch outcomes · " + " · ".join(
+                f"{key} {n}" for key, n in sorted(counts.items())
+            )
+        print(summary)
+    if publish and (planned or summary):
+        publish_comments(run, number, planned, summary)
     return planned
 
 
-def publish_comments(run, number, planned):
+def publish_comments(run, number, planned, summary="", stage="review"):
     endpoint = "repos/{owner}/{repo}/pulls/" + str(number)
 
     def gh(*args, payload=None):
@@ -110,8 +140,20 @@ def publish_comments(run, number, planned):
     pending = [
         item for item in planned if item["body"].splitlines()[-1] not in existing
     ]
-    if pending:
+    if summary:
+        from .inputs import digest
+
+        tag = f"<!-- repo-guard-{stage}-summary:{head}:{digest(summary.encode())[:12]} -->"
+        reviews = gh(
+            "--paginate", endpoint + "/reviews?per_page=100", "--jq", ".[].body"
+        ).decode()
+        if tag in reviews and not pending:
+            return
+        summary += "\n" + tag
+    if pending or summary:
         payload = {"commit_id": head, "event": "COMMENT", "comments": pending}
+        if summary:
+            payload["body"] = summary
         gh(
             endpoint + "/reviews",
             "--method",

@@ -130,8 +130,14 @@ def request(run, args, row, files, feedback, attempt, ledger=None):
     return json.loads(vote["evidence"])
 
 
-def require_clean(rows, extra):
+def require_clean(rows, extra, run=None):
     paths = sorted(extra | {r["path"] for r in rows.values()})
+    if run:
+        changed = set(run.get("dirty_files", []))
+        if any(digest(path.encode()) in changed for path in paths):
+            raise ValueError(
+                "Selected files were dirty at review time. Repeat the review at clean HEAD."
+            )
     if subprocess.run(
         [
             "git",
@@ -159,11 +165,17 @@ def build(args):
         raise ValueError("Select up to 8 additional files")
     files = compatible(run, rows, extra)
     auto = getattr(args, "command", None) == "draft"
+    if (auto or args.edits) and not getattr(args, "sealed_child", False):
+        require_clean(rows, extra, run)
+        if run.get("mode") == "triage" and commit("HEAD") != run["rev"]:
+            raise ValueError("Re-run triage at HEAD before drafting changes")
+        if run.get("sensitive"):
+            raise ValueError(
+                "Credential-related report. Withhold patches and use private remediation."
+            )
     if auto and args.send:
         from . import waves
 
-        if not getattr(args, "sealed_child", False):
-            require_clean(rows, extra)
         args.patch_head = commit("HEAD")
         return waves.build(args, run, rows, extra, files)
     if not auto and not args.edits:

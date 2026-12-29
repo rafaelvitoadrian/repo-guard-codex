@@ -19,9 +19,14 @@ def receipt(folder, code):
     ok = (
         bool(run)
         and code == run.get("ci_result", {}).get("exit_code")
-        and json.loads((path / "integrity.json").read_text()).get("status") == "passed"
+        and (manifest := json.loads((path / "integrity.json").read_text())).get(
+            "status"
+        )
+        == "passed"
+        and manifest["sha256"].get("report.json") == digest(report.read_bytes())
     )
     approved = ok and code in (0, 3)
+    publishable = approved and not run.get("sensitive") and bool(run.get("inputs"))
     rows = [
         r
         for r in run.get("rows", [])
@@ -29,11 +34,16 @@ def receipt(folder, code):
     ]
     counts = Counter(effective(r) for r in rows)
     result = {
-        "verdict": "pass" if approved and not code else "fail",
-        "skipped": str(bool(approved and not run.get("inputs"))).lower(),
+        "verdict": "skipped"
+        if approved and not run.get("inputs") and not code
+        else "pass"
+        if approved and not code
+        else "fail",
+        "withheld": str(bool(run.get("sensitive"))).lower(),
+        "skipped": str(bool(approved and not run.get("inputs") and not code)).lower(),
         "findings": len(rows),
         "revision": run.get("rev", ""),
-        "report_sha256": digest(report.read_bytes()) if approved else "",
+        "report_sha256": digest(report.read_bytes()) if publishable else "",
         **{
             k: counts[k]
             for k in ("critical", "high", "medium", "low", "info", "unknown")
@@ -43,7 +53,7 @@ def receipt(folder, code):
         raise ValueError("No report directory")
     save(path / "receipt.json", result)
     result.update(
-        receipt=str(path / "receipt.json"), report=str(report) if approved else ""
+        receipt=str(path / "receipt.json"), report=str(report) if publishable else ""
     )
     if os.getenv("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
@@ -62,6 +72,7 @@ def restore(folder, expected):
         run["rev"] != commit("HEAD")
         or run["stage"] != "complete"
         or run.get("patch")
+        or run.get("sensitive")
         or run["ci_result"].get("incomplete", True)
         or not run["stamp"]["complete"]
     ):
@@ -81,6 +92,7 @@ def reviewed_comments(key, number, publish):
         or run["ci_result"].get("incomplete")
     ):
         raise ValueError("Complete PR review required")
+    run["feedback_counts"] = Counter(r["status"] for r in run["rows"])
     run["rows"] = [
         r
         for r in run["rows"]
@@ -97,6 +109,10 @@ def privacy(args):
     from .reports import export
 
     run = runs.read(args.run)
+    if run.get("mode") == "standalone":
+        raise ValueError("Standalone triage permits offline metadata export only")
+    if run.get("sensitive"):
+        raise ValueError("Sensitive report requires local review")
     doc = redact(runs.public(run))
     texts = []
     keys = {"impact", "recommendation", "evidence", "notes", "reason", "rule", "value"}
@@ -161,11 +177,36 @@ def privacy(args):
     }
     path.mkdir(parents=True, mode=0o700)
     export(path, doc)
+    with runs.writer(run["id"]):
+        latest = runs.read(run["id"])
+        latest.setdefault("privacy_checks", []).append(
+            dict(doc["privacy"], state="done")
+        )
+        # Keep the original report and all approvals unchanged.
+        save(runs.folder(run["id"]) / "state.json", latest)
     print(path)
 
 
-def reminders(once):
+def reminders(once, event=None, event_id=None):
     import time
+
+    if os.getenv("REPO_GUARD_REMIND", "on").lower() in ("off", "0", "false"):
+        return
+    if event:
+        if event == "fetch":
+            return
+        if not event_id or len(event_id) > 256:
+            raise ValueError("Provide a unique --event-id")
+        directory = runs.root() / "reminders"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            (directory / digest((event + " " + event_id).encode())).touch(
+                exist_ok=False
+            )
+        except FileExistsError:
+            return
+        print("Repo Guard · " + event + " · Periksa laporan sebelum merge.")
+        return
 
     from .inputs import git
 
@@ -184,11 +225,64 @@ def reminders(once):
         if not once:
             time.sleep(3)
         now = refs()
-        if once or any(previous.get(ref) != sha for ref, sha in now.items()):
+        if once:
             print(
                 "Repo Guard · Periksa perubahan pada branch dan laporan PR sebelum merge.",
                 flush=True,
             )
-        if once:
             return
+        for ref, sha in now.items():
+            if (
+                previous.get(ref) != sha
+                and git("reflog", "show", "-1", "--format=%gs", ref).strip()
+                == b"update by push"
+            ):
+                reminders(False, "push", ref + "@" + sha)
         previous = now
+
+
+def checked_sarif(args):
+    """Recreate SARIF only from the upstream job's authenticated, complete report."""
+    from .lifecycle import classify
+    from .metadata import SECRET, redact, sarif
+    from .outcomes import completeness, verified
+
+    raw = local(Path(args.folder) / "report.json")
+    if not args.expected or digest(raw) != args.expected:
+        raise ValueError("Report digest mismatch")
+    run = json.loads(raw)
+    check = run.get("scope_check", {})
+    result = run.get("ci_result", {})
+    if (
+        not run["inputs"]
+        or run["rev"] != commit("HEAD")
+        or run["stage"] != "complete"
+        or run["base"]
+        or run.get("sensitive")
+        or classify(run)
+        or result.get("exit_code") not in (0, 3)
+        or run.get("legacy")
+        or check.get("sparse")
+        or check.get("excluded")
+        or check.get("unlocated")
+        or check.get("entries") != len(run["rows"])
+        or check.get("input_count") != len(run["inputs"])
+        or args.panel != (run.get("mode") == "panel")
+    ):
+        raise ValueError("Stale, sensitive, partial or mismatched SARIF source")
+    if args.panel:
+        health = completeness(run)
+        if (
+            result.get("incomplete", True)
+            or not run["stamp"]["complete"]
+            or health["incomplete"]
+            or health["panels"] != len(run["rows"])
+            or result["required"] != len(run["rows"])
+            or any(r["status"] not in ("verified", "unsupported") for r in run["rows"])
+        ):
+            raise ValueError("Incomplete decision set")
+        run["rows"] = list(verified(run))
+    doc = sarif(run)
+    if redact(doc) != doc or SECRET.search(json.dumps(doc).replace("[REDACTED]", "")):
+        raise ValueError("Unsuitable for publication")
+    save(Path(args.output), doc)

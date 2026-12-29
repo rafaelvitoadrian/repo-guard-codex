@@ -98,38 +98,87 @@ def records(data):
     doc = json.loads(data)
     if isinstance(doc, dict) and "runs" in doc:
         for run in array(doc["runs"]):
+            rules = array(run.get("tool", {}).get("driver", {}).get("rules", []))
+            lookup = {rule["id"]: rule for rule in rules}
+            if len(lookup) != len(rules):
+                raise ValueError("Duplicate SARIF rule")
             for item in array(run["results"]):
-                loc = (array(item.get("locations", [])) or [{}])[0].get(
-                    "physicalLocation", {}
-                )
-                uri = loc.get("artifactLocation", {}).get("uri")
-                yield {
-                    "rule": item.get("ruleId"),
-                    **{
-                        k: item.get("properties", {}).get(k)
-                        for k in ("impact", "recommendation")
-                    },
-                    "fingerprint": item.get("partialFingerprints", {}).get(
-                        "primaryLocationLineHash"
+                index = item.get("ruleIndex", -1)
+                if type(index) is not int or index < -1 or index >= len(rules):
+                    raise ValueError("Invalid SARIF rule index")
+                if index >= 0:
+                    if item.get("ruleId", rules[index]["id"]) != rules[index]["id"]:
+                        raise ValueError("Inconsistent SARIF rule")
+                    item = dict(item, ruleId=rules[index]["id"])
+                rule_props = lookup.get(item.get("ruleId"), {}).get("properties", {})
+                locations = array(item.get("locations", [])) or [{}]
+                for i, entry in enumerate(locations):
+                    yield sarif_record(
+                        item, entry.get("physicalLocation", {}), i, rule_props
                     )
-                    or item.get("fingerprints", {}).get("primaryLocationLineHash"),
-                    "guard_id": item.get("partialFingerprints", {}).get("repoGuard/v1"),
-                    "path": unquote(uri) if uri else None,
-                    "line": loc.get("region", {}).get("startLine"),
-                    "severity": item.get("properties", {}).get(
-                        "severity", item.get("level", "warning")
-                    )
-                    if item.get("partialFingerprints", {}).get("repoGuard/v1")
-                    else item.get("level", "warning"),
-                    "cvss_vector": item.get("properties", {}).get("cvss_vector"),
-                    "root_cause": item.get("properties", {}).get("root_cause"),
-                    "source_confidence": item.get("properties", {}).get(
-                        "source_confidence"
-                    ),
-                }
     else:
         for item in array(doc["findings"] if isinstance(doc, dict) else doc):
             yield item
+
+
+def sarif_record(item, loc, index, rule_props):
+    props = item.get("properties", {})
+    uri = loc.get("artifactLocation", {}).get("uri")
+    anchor = item.get("partialFingerprints", {}).get(
+        "primaryLocationLineHash"
+    ) or item.get("fingerprints", {}).get("primaryLocationLineHash")
+    if anchor and index:
+        anchor = digest(json.dumps([anchor, index]).encode())
+    return {
+        "rule": item.get("ruleId"),
+        "preconditions": props.get("preconditions", {}),
+        "cwe": [
+            props.get("cwe"),
+            props.get("cwe_id"),
+            props.get("other_cwe_ids"),
+            props.get("tags"),
+            [rule_props.get(k) for k in ("tags", "cwe", "cwe_id", "other_cwe_ids")],
+        ],
+        "previous_status": props.get("previous_status") or props.get("status"),
+        "was_suppressed": bool(item.get("suppressions") or props.get("was_suppressed")),
+        **{k: item.get("properties", {}).get(k) for k in ("impact", "recommendation")},
+        "fingerprint": anchor,
+        "guard_id": item.get("partialFingerprints", {}).get("repoGuard/v1")
+        if index == 0
+        else None,
+        "path": unquote(uri) if uri else None,
+        "line": loc.get("region", {}).get("startLine"),
+        "severity": item.get("properties", {}).get(
+            "severity", item.get("level", "warning")
+        )
+        if item.get("partialFingerprints", {}).get("repoGuard/v1")
+        else item.get("level", "warning"),
+        "cvss_vector": item.get("properties", {}).get("cvss_vector"),
+        "root_cause": item.get("properties", {}).get("root_cause"),
+        "source_confidence": item.get("properties", {}).get("source_confidence"),
+    }
+
+
+def categories(values):
+    if isinstance(values, list):
+        return sorted({k for v in values for k in categories(v)})
+    match = re.fullmatch(
+        r"(?i)(?:external/cwe/)?(?:cwe[-_: ]?)?0*(\d{1,5})", str(values)
+    )
+    return ["CWE-" + str(int(match[1]))] if match else []
+
+
+def constraints(data):
+    from .metadata import redact
+
+    if (
+        not isinstance(data, dict)
+        or len(data) > 32
+        or any(type(x) not in (str, bool, int) for x in data.values())
+        or redact(data) != data
+    ):
+        raise ValueError("Invalid preconditions")
+    return {clean(k): clean(v) if isinstance(v, str) else v for k, v in data.items()}
 
 
 def parse(data, source):
@@ -174,6 +223,15 @@ def parse(data, source):
             out.append(
                 {
                     "id": key,
+                    "cwe": categories(
+                        [rule, r.get("cwe"), r.get("cwe_id"), r.get("other_cwe_ids")]
+                    ),
+                    "preconditions": constraints(r.get("preconditions", {})),
+                    "previous_status": r.get("previous_status")
+                    if r.get("previous_status")
+                    in ("verified", "unsupported", "needs-review")
+                    else None,
+                    "was_suppressed": bool(r.get("was_suppressed")),
                     "anchor": anchor,
                     **{
                         k: clean(r[k], 1024)
@@ -214,10 +272,21 @@ def merge(rows):
         row = result[key]
         if (row["rule"], row["path"]) != (item["rule"], item["path"]):
             raise ValueError("Conflicting fingerprint across rules or files")
+        row["was_suppressed"] = bool(
+            row.get("was_suppressed") or item.get("was_suppressed")
+        )
+        if row.get("previous_status") != item.get("previous_status"):
+            row["previous_status"] = None
         if row.get("root_cause") != item.get("root_cause"):
             row["root_cause"] = None
         if row.get("source_confidence") != item.get("source_confidence"):
             row["source_confidence"] = "unknown"
+        row["cwe"] = sorted(set(row.get("cwe", []) + item.get("cwe", [])))
+        if (
+            row.get("preconditions") != item.get("preconditions")
+            or row["line"] != item["line"]
+        ):
+            raise ValueError("Ambiguous producer fingerprint or preconditions")
         row["count"] += item["count"]
         row["sources"] = sorted(set(row["sources"] + item["sources"]))
         priority = ["unknown", "info", "low", "medium", "high", "critical"]

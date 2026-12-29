@@ -99,6 +99,12 @@ def discover(rev):
             "recommended_effort": "deep" if len(paths) <= 2000 else "standard",
             "technologies": sorted(tech),
             "documents": docs,
+            "suggested_policies": sorted(
+                p
+                for p in paths
+                if p.lower().startswith(".repo-guard/context/")
+                and p.endswith((".txt", ".rst", ".md"))
+            )[:10],
             "directories": dict(
                 sorted(counts.items(), key=lambda x: (-x[1], x[0]))[:100]
             ),

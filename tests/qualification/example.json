@@ -1,0 +1,14 @@
+{
+  "mode": "simulated",
+  "revision": "0000000000000000000000000000000000000000",
+  "input_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "provider": "fixture",
+  "model": "fixture",
+  "version": "example",
+  "duration_seconds": null,
+  "tokens": null,
+  "cost_usd": null,
+  "cases": [
+    {"id": "demo-retention", "status": "verified", "regression": "pass", "export_consistent": true}
+  ]
+}

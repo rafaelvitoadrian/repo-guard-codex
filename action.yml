@@ -41,6 +41,9 @@ outputs:
   report:
     description: Review report
     value: ${{ steps.review.outputs.report }}
+  withheld:
+    description: Sensitive feedback withheld
+    value: ${{ steps.review.outputs.withheld }}
   skipped:
     description: Review skipped
     value: ${{ steps.review.outputs.skipped }}

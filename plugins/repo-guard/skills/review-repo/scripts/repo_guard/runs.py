@@ -18,6 +18,13 @@ from .reports import export, save
 
 
 def root():
+    from .lifecycle import inside
+
+    if not inside():
+        home = Path(
+            os.getenv("REPO_GUARD_HOME", Path.home() / ".local/state/repo-guard")
+        )
+        return home.resolve() / ("standalone-" + digest(str(Path.cwd()).encode())[:16])
     location = git("rev-parse", "--absolute-git-dir").decode().strip()
     custom = os.environ.get("REPO_GUARD_HOME")
     if custom:
@@ -84,7 +91,9 @@ def checkpoint(run):
 
 
 def public(run):
-    return dict(run, inputs=[i["digest"] for i in run["inputs"]])
+    clean = dict(run, inputs=[i["digest"] for i in run["inputs"]])
+    clean.pop("dirty_files", None)
+    return clean
 
 
 def start(paths, ref, base, effort, pause=None, options=None):
@@ -161,8 +170,25 @@ def start(paths, ref, base, effort, pause=None, options=None):
         run["context"] = context(ctx)
     from .contextual import declarations
 
+    if any(
+        getattr(options, k, None)
+        for k in ("deployment", "connector_export", "github_facts")
+    ):
+        run["declared_keys"] = sorted(
+            {
+                k
+                for f in files
+                for row in parse(local(f["path"]), "preview")
+                for k in row["preconditions"]
+            }
+        )
     run["declarations"] = declarations(options, run)
     run["mode"] = getattr(options, "command", "review")
+    from .lifecycle import worktree
+
+    run["change_effort"] = getattr(options, "change_effort", None)
+    run["workspace"] = worktree(private=True)
+    run["dirty_files"] = run["workspace"].pop("dirty_files", [])
     run["dirty"] = (
         bool(git("status", "--porcelain", "--untracked-files=normal"))
         if not os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
@@ -218,6 +244,9 @@ def resume(key, pause=None):
             evidence.revisit(run, read(run["revisit"]))
             if len(run["rows"]) > MAX_ROWS:
                 raise ValueError("Too many entries")
+        from .lifecycle import classify
+
+        run["sensitive"] = classify(run)
         evidence.filter_rows(run)
         from .provenance import resolve
 
@@ -250,6 +279,10 @@ def resume(key, pause=None):
         checkpoint(run)
         if pause == "locations":
             return run
+    from .lifecycle import classify, footprint
+
+    run["scope_check"] = footprint(run)
+    run["sensitive"] = run.get("sensitive", False) or classify(run)
     run["stage"] = "complete"
     checkpoint(run)
     return run

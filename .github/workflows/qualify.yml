@@ -1,0 +1,75 @@
+name: Qualify Repo Guard candidate
+on:
+  push:
+    branches: ['release/repo-guard-8-candidate']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare sandbox
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+      - name: Synthetic regression suite
+        env:
+          RG_BWRAP_TESTS: '1'
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tests -v
+          bash tests/action.sh
+          bash tests/isolation.sh
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.synthetic.outputs.report_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Gate committed synthetic report
+        id: synthetic
+        uses: ./
+        with:
+          reports-dir: tests/qualification/reports
+          fail-on: high
+          strict: 'true'
+          require-reports: 'true'
+      - name: Check expected decision
+        env:
+          RESULT: ${{ steps.synthetic.outputs.verdict }}
+          LOW: ${{ steps.synthetic.outputs.low }}
+        run: test "$RESULT" = pass && test "$LOW" = 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: synthetic-review
+          path: ${{ steps.synthetic.outputs.directory }}/report.json
+          retention-days: 1
+          if-no-files-found: error
+  verify-transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: fixture
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: synthetic-review
+          path: ${{ runner.temp }}/fixture
+      - name: Rebuild SARIF after commit and digest checks
+        env:
+          DIGEST: ${{ needs.fixture.outputs.digest }}
+        run: |
+          python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py publishable-sarif "$RUNNER_TEMP/fixture" "$DIGEST" "$RUNNER_TEMP/fixture.sarif"
+          python3 -I -c 'import json,sys; result=json.load(open(sys.argv[1])); assert result["version"]=="2.1.0" and len(result["runs"][0]["results"])==1' "$RUNNER_TEMP/fixture.sarif"

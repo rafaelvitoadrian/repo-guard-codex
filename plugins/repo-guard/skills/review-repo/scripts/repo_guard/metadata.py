@@ -78,7 +78,27 @@ def deployment(run):
     ctx = run.get("context", {})
     facts = ctx.get("facts", {})
     for row in run["rows"]:
-        required = ctx.get("requires", {}).get(row["rule"], {})
+        required = dict(ctx.get("requires", {}).get(row["rule"], {}))
+        declared = row.get("preconditions", {})
+        conflicts = {
+            k
+            for k, v in declared.items()
+            if k in required and json.dumps(v) != json.dumps(required[k])
+        }
+        required.update(declared)
+        row["required"] = required
+
+        def authority(key):
+            sources = run.get("citations", {}).get(key, [])
+            selected = [s for s in sources if s.get("selected")] or sources
+            return any(
+                s.get("kind") == "git" and s.get("complete") for s in selected
+            ) and all(
+                json.dumps(s["value"]) == json.dumps(facts.get(key))
+                for s in sources
+                if s.get("kind") == "git"
+            )
+
         missing = sorted(set(required) - facts.keys())
         mismatch = sorted(
             k
@@ -93,7 +113,7 @@ def deployment(run):
             else "matches"
         )
         row["conflicts"] = sorted(
-            set(required).intersection(run.get("conflicting_facts", []))
+            conflicts | set(required).intersection(run.get("conflicting_facts", []))
         )
         row["conditions"] = [
             {
@@ -103,6 +123,8 @@ def deployment(run):
                 else "unknown"
                 if key in missing
                 else "not met"
+                if key in mismatch and authority(key)
+                else "unknown"
                 if key in mismatch
                 else "met",
                 "sources": run.get("citations", {}).get(key, []),
@@ -184,6 +206,12 @@ def sarif(run):
                     key: row[key]
                     for key in (
                         "root_cause",
+                        "cwe",
+                        "preconditions",
+                        "was_suppressed",
+                        "previous_status",
+                        "impact",
+                        "recommendation",
                         "source_confidence",
                         "rigor",
                         "confidence",
@@ -214,7 +242,7 @@ def sarif(run):
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [
             {
-                "tool": {"driver": {"name": "Repo Guard", "version": "7.0.0"}},
+                "tool": {"driver": {"name": "Repo Guard", "version": "8.0.0-rc.1"}},
                 "results": results,
             }
         ],

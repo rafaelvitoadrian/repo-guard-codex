@@ -1,0 +1,487 @@
+"""Local operations. No model requests or network."""
+
+import json
+import os
+import secrets
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import runs
+from .inputs import MAX_ROWS, digest, git, inspect, local, merge, parse
+from .metadata import deployment, fingerprints, redact
+
+
+def key():
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ-") + secrets.token_hex(
+        3
+    )
+
+
+def inside():
+    try:
+        git("rev-parse", "--absolute-git-dir")
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return False
+    return True
+
+
+def standalone(args, paths):
+    if any(
+        (
+            args.base,
+            args.ref != "HEAD",
+            args.source,
+            args.send,
+            args.read,
+            args.excerpt,
+            args.expand,
+            args.doc,
+            args.scope,
+            args.deployment,
+            args.connector_export,
+            args.github_facts,
+            args.revisit,
+            args.pause_after,
+            args.evidence_dir,
+            args.choose,
+            args.resolve_fact,
+            args.tui,
+            args.sealed,
+        )
+    ):
+        raise ValueError(
+            "Outside Git use triage REPORTS without source, model or revision options"
+        )
+    rows = []
+    inputs = []
+    size = 0
+    for p in paths:
+        raw = local(p)
+        size += len(raw)
+        if size > 64 * 1024 * 1024 or len(inputs) >= 100:
+            raise ValueError("Report budget exceeded")
+        inputs.append({"path": str(Path(p).absolute()), "digest": digest(raw)})
+        rows.extend(parse(raw, "input-" + str(len(inputs))))
+        if len(rows) > MAX_ROWS:
+            raise ValueError("Too many entries")
+    run = {
+        "id": key(),
+        "rev": "unavailable",
+        "mode": "standalone",
+        "stage": "complete",
+        "effort": "quick",
+        "inputs": inputs,
+        "input_set": digest(json.dumps([i["digest"] for i in inputs]).encode()),
+        "processed": len(inputs),
+        "base": None,
+        "rows": inspect(merge(fingerprints(rows, None, "quick")), None, "quick"),
+    }
+    deployment(run)
+    run["sensitive"] = classify(run)
+    runs.folder(run["id"]).mkdir(mode=0o700, parents=True)
+    runs.checkpoint(run)
+    print("Tanpa Git · revisi tidak tersedia · triase metadata saja")
+    return run
+
+
+def stats(run):
+    from .broker import token_count
+
+    panels = run.get("panels", [])
+    sessions = [
+        v
+        for p in panels
+        for v in p["votes"]
+        if not v.get("reused")
+        and (v.get("session") or v.get("state") in ("done", "failed"))
+    ]
+    sessions.extend(run.get("privacy_checks", []))
+    sessions.extend(a for a in run.get("attempts", []) if a["source"] == "model")
+    counts = [token_count(s) for s in sessions]
+    return {
+        "id": run["id"],
+        "stage": run["stage"],
+        "failed_stages": sorted(
+            {
+                p["kind"]
+                for p in panels
+                if any(v.get("state") == "failed" for v in p["votes"])
+            }
+        ),
+        "author_sessions_unpriced": sum(
+            a.get("source") == "model" for a in run.get("attempts", [])
+        ),
+        "privacy_sessions_unpriced": len(run.get("privacy_checks", [])),
+        "decided": run.get("coverage", {}).get("decided"),
+        "failed": sum(v.get("state") in ("failed", "cancelled") for v in sessions),
+        "sessions": sum(s.get("rounds", 1) for s in sessions),
+        "known_tokens": sum(c for c in counts if c is not None),
+        "unknown_usage": counts.count(None),
+        "estimated_usd_known_panels": sum(
+            p["estimated_usd"] for p in panels if "estimated_usd" in p
+        ),
+        "unpriced_panels": sum("estimated_usd" not in p for p in panels),
+        "patches": len(run.get("patch", {}).get("order", [])),
+    }
+
+
+def fork_review(name):
+    """Immutable-by-convention original bundle, fresh approvals on a new run."""
+    from .inputs import commit
+
+    with runs.writer(name) as pinned:
+        run = runs.read(pinned)
+        if runs.bundle_status(run) in ("none", "stale") or run["rev"] != commit("HEAD"):
+            raise ValueError("Expected intact bundle at HEAD")
+        run.update(
+            id=key(),
+            supersedes=pinned,
+            previous_files=run["patch"]["files"],
+            panels=[p for p in run.get("panels", []) if p["kind"] == "finding"],
+        )
+        for k in (
+            "patch",
+            "attempts",
+            "privacy_checks",
+            "patch_messages",
+            "ci_result",
+            "policy",
+            "progress",
+            "stamp",
+        ):
+            run.pop(k, None)
+        runs.folder(run["id"]).mkdir(mode=0o700)
+        runs.checkpoint(run)
+        print(run["id"])
+
+
+def worktree(private=False):
+    if os.getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+        return {}
+    flags = git(
+        "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames"
+    ).split(b"\0")
+    result = {
+        "staged": sum(f[:1] not in (b" ", b"?") for f in flags if f),
+        "unstaged": sum(f[1:2] not in (b" ", b"?") for f in flags if f),
+        "untracked": sum(f.startswith(b"??") for f in flags),
+    }
+
+    if private:
+        result["dirty_files"] = [
+            digest(f[3:]) for f in flags if f and not f.startswith(b"??")
+        ]
+    return result
+
+
+def policies(rev):
+    from .inputs import tree
+
+    return sorted(
+        p
+        for p, (_, size) in tree(rev).items()
+        if size <= 16384
+        and (
+            p.lower()
+            in (
+                "policy.md",
+                "readme.md",
+                "security.md",
+                "threat_model.md",
+                ".github/security.md",
+            )
+            or p.startswith(".repo-guard/context/")
+            and p.endswith((".md", ".txt", ".rst"))
+        )
+        and redact(p) == p
+    )[:10]
+
+
+def overview():
+    from .inputs import commit
+
+    available = inside()
+    reports = [
+        p.name
+        for p in Path("reports").glob("*")
+        if p.is_file()
+        and not p.is_symlink()
+        and p.suffix.lower() in (".json", ".sarif")
+    ]
+    info = {
+        "reports": reports[:100],
+        "count": len(reports),
+        "suggested": "triage reports" if reports else "Threat Model",
+        "sends_data": False,
+    }
+    if available:
+        info.update(
+            branch=git("branch", "--show-current").decode().strip(),
+            workspace=worktree(),
+        )
+        try:
+            revision = commit("HEAD")
+        except subprocess.CalledProcessError:
+            info.update(
+                revision=None, documents=[], suggested="Commit first for Git review"
+            )
+        else:
+            documents = policies(revision)
+            info.update(
+                revision=revision,
+                documents=documents,
+                policy_blobs={
+                    p: git("rev-parse", "--verify", revision + ":" + p).decode().strip()
+                    for p in documents
+                },
+                diff_files=len(
+                    git(
+                        "diff", "--name-only", "-z", "--no-ext-diff", revision, "--"
+                    ).split(b"\0")
+                )
+                - 1,
+                model="disabled until --send",
+                cost="no model usage",
+            )
+            saved = runs.root() / "interview.json"
+            if saved.exists():
+                previous = json.loads(local(saved))
+                info["saved_threat_model"] = {
+                    "revision": previous.get("revision"),
+                    "current": previous.get("revision") == revision,
+                    "selected": False,
+                }
+    else:
+        info["revision"] = None
+        info["suggested"] = (
+            "triage reports" if reports else "Provide a JSON or SARIF report"
+        )
+    print(json.dumps(redact(info), indent=2))
+
+
+def footprint(run):
+    scope = run.get("scope", {})
+    sparse = (
+        subprocess.run(
+            ["git", "config", "--bool", "core.sparseCheckout"],
+            capture_output=True,
+            check=False,
+        ).stdout.strip()
+        == b"true"
+    )
+    return {
+        "inventory_files": sum(scope.get("inventory", {}).values()),
+        "sparse": sparse,
+        "excluded": sum(scope.get("excluded", {}).values()),
+        "unlocated": [
+            r["id"]
+            for r in run["rows"]
+            if r.get("location_check") not in ("line-present", "file-present")
+        ],
+        "input_count": len(run["inputs"]),
+        "entries": len(run["rows"]),
+    }
+
+
+def classify(run):
+    return any(
+        set(r.get("cwe", ())) & {"CWE-798", "CWE-259", "CWE-321", "CWE-671"}
+        for r in run["rows"]
+    )
+
+
+def launcher(args):
+    if args.command == "start":
+        overview()
+    elif args.command == "new-patch-version":
+        fork_review(args.run)
+    elif args.command == "usage":
+        rows = [stats(runs.read(p.parent.name, False)) for p in runs.entries()]
+        print(json.dumps({"runs": len(rows), "history": rows}, indent=2))
+    elif args.command == "providers":
+        from .broker import PROVIDERS
+
+        print(
+            json.dumps(
+                {
+                    k: {
+                        "reasoning": ["low", "medium", "high"]
+                        if k in ("codex", "openai", "azure", "foundry")
+                        else [],
+                        "needs_model": k != "codex",
+                        "api_isolation": k != "codex",
+                        "fast_mode": False,
+                    }
+                    for k in PROVIDERS
+                },
+                indent=2,
+            )
+        )
+    else:
+        raise ValueError("Unknown local command")
+
+
+def transient(args, parser):
+    """Use a fresh private journal. Never delete a prior journal."""
+    import tempfile
+
+    from . import cli
+    from .reports import export
+
+    if (
+        not args.results_dir
+        or Path(args.results_dir).exists()
+        or args.revisit
+        or args.pause_after
+        or args.resume_agents
+        or args.tui
+    ):
+        raise ValueError(
+            "Specify a new --results-dir. Results-only mode has no resume, live TUI or patch history"
+        )
+    print(
+        "Hanya hasil akhir. Jurnal sementara akan dibersihkan. Resume tidak tersedia."
+    )
+    previous = os.environ.get("REPO_GUARD_HOME")
+    with tempfile.TemporaryDirectory(prefix="guard-transient-") as temp:
+        try:
+            ctx = runs.root() / "context.json"
+            os.environ["REPO_GUARD_HOME"] = temp
+            if ctx.exists():
+                runs.root().mkdir(parents=True, exist_ok=True)
+                (runs.root() / "context.json").write_bytes(local(ctx))
+            code = cli.dispatch(
+                parser,
+                vars_copy(args, retention="journal", fresh=True, results_dir=None),
+            )
+            run = runs.read("latest")
+            dest = Path(args.results_dir)
+            dest.mkdir(mode=0o700, parents=True, exist_ok=False)
+            export(dest, runs.public(run))
+            print("Hasil akhir", dest.resolve())
+            return code
+        finally:
+            if previous is None:
+                os.environ.pop("REPO_GUARD_HOME", None)
+            else:
+                os.environ["REPO_GUARD_HOME"] = previous
+
+
+def vars_copy(args, **kwargs):
+    from argparse import Namespace
+
+    return Namespace(**dict(vars(args), **kwargs))
+
+
+def test_plan(run):
+    from .inputs import tree
+
+    names = tree(run["rev"])
+    options = []
+    if any(Path(n).name.startswith("test") and n.endswith(".py") for n in names):
+        options.append(
+            ["python3", "-m", "unittest", "discover"]
+            + (["-s", "tests"] if any(n.startswith("tests/") for n in names) else [])
+        )
+    if "package.json" in names:
+        options.append(["npm", "test"])
+    if "go.mod" in names:
+        options.append(["go", "test", "./..."])
+    if "Cargo.toml" in names:
+        options.append(["cargo", "test", "--offline"])
+    print(
+        json.dumps(
+            {
+                "suggestions": options,
+                "executed": False,
+                "approval": "Inspect trusted project tests before supplying --test-json. Requires Linux sandbox.",
+            }
+        )
+    )
+
+
+def controls(path):
+    """Compare an explicit service inventory against its supplied control checklist."""
+    doc = json.loads(local(path))
+    expected = doc["required_controls"]
+    services = doc["services"]
+    if (
+        not isinstance(expected, list)
+        or not all(isinstance(x, str) for x in expected)
+        or not expected
+        or not isinstance(services, list)
+        or not services
+        or redact(doc) != doc
+    ):
+        raise ValueError(
+            "Expected nonempty declared services and controls without secrets"
+        )
+    from .inputs import clean
+
+    result = []
+    for item in services:
+        declared = item.get("controls", [])
+        if not isinstance(declared, list) or not all(
+            isinstance(x, str) for x in declared
+        ):
+            raise ValueError("Expected control names")
+        result.append(
+            {
+                "service": clean(item["name"]),
+                "owner": clean(item.get("owner", "unknown")),
+                "boundary": clean(item.get("boundary", "unknown")),
+                "not_documented": sorted(set(expected) - set(declared)),
+            }
+        )
+    print(json.dumps({"basis": "declarations only", "services": result}, indent=2))
+
+
+def preferences(args):
+    """Use only an account-level display file. It cannot grant access to data or a model."""
+    path = Path.home() / ".config" / "repo-guard" / "display.json"
+    defaults = {
+        "theme": "auto",
+        "ascii": False,
+        "reduced_motion": False,
+        "reminders": True,
+    }
+    if path.is_file():
+        data = json.loads(local(path))
+        if (
+            not isinstance(data, dict)
+            or set(data) - defaults.keys()
+            or any(type(v) != type(defaults[k]) for k, v in data.items())
+            or data.get("theme", "auto") not in ("auto", "light", "dark")
+        ):
+            raise ValueError(
+                "Check display preferences in ~/.config/repo-guard/display.json"
+            )
+        defaults.update(data)
+    if args.command == "preferences":
+        from .reports import save
+
+        if args.set:
+            for pair in args.set:
+                k, _, v = pair.partition("=")
+                if k == "theme" and v in ("auto", "light", "dark"):
+                    defaults[k] = v
+                elif k in ("ascii", "reduced_motion", "reminders") and v in (
+                    "on",
+                    "off",
+                ):
+                    defaults[k] = v == "on"
+                else:
+                    raise ValueError(
+                        "Choose theme=auto/light/dark or ascii/reduced_motion/reminders=on/off"
+                    )
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            save(path, defaults)
+        print(json.dumps(defaults))
+    elif args.command == "remind":
+        return defaults["reminders"]
+    else:
+        if getattr(args, "theme", "auto") == "auto":
+            args.theme = defaults["theme"]
+        args.ascii = args.ascii or defaults["ascii"]
+        args.reduced_motion = args.reduced_motion or defaults["reduced_motion"]

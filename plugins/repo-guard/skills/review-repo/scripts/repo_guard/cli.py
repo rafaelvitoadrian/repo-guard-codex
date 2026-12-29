@@ -187,7 +187,7 @@ def parser():
         prog="repo-guard",
         description="Review supplied reports. Model calls require --send. PR and hosted commands use GitHub.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 7.0.0")
+    p.add_argument("--version", action="version", version="Repo Guard 8.0.0-rc.1")
     subs = p.add_subparsers(dest="command")
     for name in ("receipt", "restore", "review-pr"):
         command = subs.add_parser(name)
@@ -199,6 +199,16 @@ def parser():
         if name == "review-pr":
             command.add_argument("number", type=int)
             command.add_argument("--publish", action="store_true")
+    subs.add_parser("controls").add_argument("inventory")
+    subs.add_parser("preferences").add_argument("--set", action="append")
+    sarif = subs.add_parser("publishable-sarif")
+    sarif.add_argument("folder")
+    sarif.add_argument("expected")
+    sarif.add_argument("output")
+    sarif.add_argument("--panel", action="store_true")
+    for name in ("start", "usage", "providers"):
+        subs.add_parser(name)
+    subs.add_parser("new-patch-version").add_argument("run")
     team = subs.add_parser("panel", help="preview or run three independent reviews")
     team.add_argument("run")
     team.add_argument(
@@ -226,6 +236,15 @@ def parser():
     triage = subs.add_parser(
         "triage", help="prioritize supplied reports with optional review panels"
     )
+    triage.add_argument("--change-effort", choices=("normal", "thorough"))
+    triage.add_argument(
+        "--retention", choices=("journal", "results"), default="journal"
+    )
+    triage.add_argument("--results-dir")
+    triage.add_argument(
+        "--github-facts", action="append", default=[], metavar="OWNER/REPO@SHA:FILE"
+    )
+    triage.add_argument("--privacy-output", metavar="NEW_DIR")
     triage.add_argument("--deployment", action="append", default=[])
     triage.add_argument("--connector-export", action="append", default=[])
     triage.add_argument("--tui", action="store_true")
@@ -248,6 +267,7 @@ def parser():
     draft.add_argument("run")
     draft.add_argument("--evidence", required=True)
     draft.add_argument("--sealed", action="store_true")
+    draft.add_argument("--suggest-tests", action="store_true")
     draft.add_argument("--test-json", help="Trusted test argv as JSON, always isolated")
     draft.add_argument("--verify-patches", action="store_true", default=True)
     draft.add_argument("--revise", action="store_true")
@@ -270,6 +290,8 @@ def parser():
     review_ci.add_argument("--include-legacy", action="store_true")
     remind = subs.add_parser("remind")
     remind.add_argument("--once", action="store_true")
+    remind.add_argument("--event", choices=("push", "pr", "fetch"))
+    remind.add_argument("--event-id")
     privacy = subs.add_parser("private-export")
     privacy.add_argument("run")
     privacy.add_argument("--output", required=True)
@@ -282,6 +304,10 @@ def parser():
         )
         cmd.add_argument("--reasoning", choices=("low", "medium", "high"))
         cmd.add_argument("--read", action="append", default=[])
+        cmd.add_argument("--rounds", type=int, choices=range(1, 5), default=2)
+        cmd.add_argument(
+            "--excerpt", action="append", default=[], metavar="FILE:START-END"
+        )
         cmd.add_argument("--expand", action="store_true")
         cmd.add_argument("--radius", type=int, default=4)
         cmd.add_argument(
@@ -377,7 +403,7 @@ def parser():
         item.add_argument("--select", default="all")
         item.add_argument("--allow-file", action="append", default=[])
     suggest = subs.add_parser(
-        "suggest-pr", help="preview accepted single-line changes for a pull request"
+        "suggest-pr", help="preview accepted changes for a pull request"
     )
     suggest.add_argument("run")
     suggest.add_argument("number", type=int)
@@ -407,6 +433,10 @@ def parser():
     auto.add_argument("--base")
     pr = subs.add_parser("pr", help="read GitHub PR report data via gh and git fetch")
     pr.add_argument("number", type=int)
+    pr.add_argument(
+        "--history-author",
+        help="Opt into read-only prior review reconciliation for one trusted GitHub login",
+    )
     pr.add_argument(
         "--checks", type=int, default=1, help="number of checks at 60-second intervals"
     )
@@ -475,6 +505,26 @@ def main():
     args = p.parse_args()
     cmd = args.command
     try:
+        if (
+            cmd
+            in (
+                "draft",
+                "regress",
+                "panel",
+                "batch",
+                "decide",
+                "patches",
+                "suggest-patches",
+                "suggest-pr",
+                "review-pr",
+                "map",
+                "resume",
+                "gate",
+            )
+            and getattr(args, "run", None)
+            and runs.read(args.run, False).get("mode") == "standalone"
+        ):
+            raise ValueError("Requires a Git-backed review")
         if cmd in (
             "panel",
             "batch",
@@ -499,11 +549,68 @@ def main():
 
 def dispatch(p, args):
     cmd = args.command
+    from . import lifecycle
+
+    if cmd == "controls":
+        return lifecycle.controls(args.inventory)
+    if cmd == "preferences":
+        return lifecycle.preferences(args)
+    if cmd == "remind" and not lifecycle.preferences(args):
+        return 0
+    if cmd == "dashboard" or (
+        cmd == "triage" and args.tui and not getattr(args, "sealed_child", False)
+    ):
+        lifecycle.preferences(args)
+    if cmd == "publishable-sarif":
+        from .delivery import checked_sarif
+
+        return checked_sarif(args)
+    if cmd in ("usage", "start", "providers", "new-patch-version"):
+        return lifecycle.launcher(args)
+    if cmd == "triage":
+        if args.change_effort and not args.base:
+            raise ValueError("Change effort requires --base")
+        if args.change_effort == "thorough":
+            args.expand = True
+            args.effort = "deep"
+            args.radius = max(12, args.radius)
+        if args.github_facts and args.sealed:
+            raise ValueError("Connector reads are not supported in sealed mode")
+        if args.privacy_output:
+            if (
+                not args.send
+                or args.sealed
+                or args.retention == "results"
+                or args.pause_after
+                or not args.source
+                or Path(args.privacy_output).exists()
+            ):
+                raise ValueError(
+                    "Use --privacy-output with --source --send on a journal run and choose a new directory"
+                )
+            from .delivery import privacy
+
+            current = lifecycle.vars_copy(args, privacy_output=None)
+            code = dispatch(p, current)
+            if code:
+                return code
+            if not getattr(current, "run", None):
+                raise ValueError("No review for privacy export")
+            return privacy(lifecycle.vars_copy(current, output=args.privacy_output))
+        if args.retention == "results":
+            return lifecycle.transient(args, p)
+        if not lifecycle.inside():
+            show(lifecycle.standalone(args, evidence.triage_paths(args.reports)))
+            return 0
+    if cmd == "draft" and args.suggest_tests:
+        if args.send:
+            raise ValueError("Preview test options without --send")
+        return lifecycle.test_plan(runs.read(args.run))
     if cmd in ("remind", "private-export"):
         from . import delivery
 
         if cmd == "remind":
-            return delivery.reminders(args.once)
+            return delivery.reminders(args.once, args.event, args.event_id)
         return delivery.privacy(args)
     if cmd in ("receipt", "restore", "review-pr"):
         from . import delivery

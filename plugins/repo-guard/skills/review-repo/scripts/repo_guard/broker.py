@@ -69,6 +69,7 @@ def reserve(args, run, data, count=3):
     # Admission estimate only. Codex has its own session overhead and output policy.
     estimate = count * (len(json.dumps(data).encode()) + 1024 + args.max_output)
     usage = [token_count(v) for p in run.get("panels", []) for v in p["votes"]]
+    usage.extend(token_count(p) for p in run.get("privacy_checks", []))
     usage.extend(
         token_count(a)
         for a in run.get("attempts", [])

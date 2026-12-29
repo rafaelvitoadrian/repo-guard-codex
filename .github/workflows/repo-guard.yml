@@ -1,18 +1,10 @@
-name: Repo Guard
+name: Repo Guard synthetic PR qualification
 on:
-  schedule:
-    - cron: '17 3 * * 1'
-  merge_group:
-    types: [checks_requested]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
-  push:
-    branches: [main]
-  workflow_dispatch:
-
+    branches: [qa/rg82-f832d0d-base]
+    types: [opened, synchronize]
 permissions:
   contents: read
-
 jobs:
   policy:
     runs-on: ubuntu-latest
@@ -32,23 +24,10 @@ jobs:
           persist-credentials: false
       - id: decide
         env:
-          GH_TOKEN: ${{ github.token }}
-          AI: ${{ vars.REPO_GUARD_AI }}
-          THRESHOLD: ${{ vars.REPO_GUARD_FAIL_ON }}
-          MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE }}
-          INLINE: ${{ vars.REPO_GUARD_INLINE }}
-          SUGGEST: ${{ vars.REPO_GUARD_SUGGEST }}
-          DRAFTS: ${{ vars.REPO_GUARD_DRAFTS }}
-          FORK_POLICY: ${{ vars.REPO_GUARD_FORKS }}
-          BOTS: ${{ vars.REPO_GUARD_BOTS }}
-          FIXES: ${{ vars.REPO_GUARD_FIXES }}
-          MODEL: ${{ vars.REPO_GUARD_MODEL }}
-          PROVIDER: ${{ vars.REPO_GUARD_PROVIDER }}
-          LIMIT: ${{ vars.REPO_GUARD_AGENTS }}
-          REASONING: ${{ vars.REPO_GUARD_REASONING }}
-          BUDGET: ${{ vars.REPO_GUARD_BUDGET }}
-          RULE: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          ORG: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          AI: 'false'
+          INLINE: 'false'
+          FIXES: 'false'
+          SUGGEST: 'false'
         run: python3 -IB .github/guard_policy.py
   metadata:
     needs: policy
@@ -78,247 +57,47 @@ jobs:
           prior-head: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before || '' }}
           reports-dir: reports
           effort: deep
-          min-confidence: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
-          fail-on: ${{ (needs.policy.outputs.model == 'true' || needs.policy.outputs.reuse == 'true') && 'off' || github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
-          require-reports: ${{ vars.REPO_GUARD_REQUIRE_REPORTS || 'false' }}
+          min-confidence: any
+          fail-on: high
+          strict: 'true'
+          require-reports: 'true'
+      - name: Confirm low severity decision and SARIF
+        env:
+          VERDICT: ${{ steps.guard.outputs.verdict }}
+          COUNT: ${{ steps.guard.outputs.low }}
+          DIRECTORY: ${{ steps.guard.outputs.directory }}
+        run: |
+          test "$VERDICT" = pass
+          test "$COUNT" = 1
+          python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["version"]=="2.1.0" and len(r["runs"][0]["results"])==1' "$DIRECTORY/results.sarif"
+      - name: Check a blocking threshold without blocking the qualification
+        working-directory: target
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          rc=0
+          python3 -IB ../trusted/plugins/repo-guard/skills/review-repo/scripts/guard.py ci --base "$BASE_SHA" --head "$HEAD_SHA" --require-reports --fail-on low --output "$RUNNER_TEMP/blocked" || rc=$?
+          test "$rc" = 3
       - name: Save report
         if: ${{ !cancelled() && steps.guard.outputs.report_sha256 != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: repo-guard-report
           path: ${{ steps.guard.outputs.directory }}
-          retention-days: 7
-      - name: Run offline tests on trusted code
-        if: github.event_name == 'push'
-        working-directory: trusted
-        run: python3 -B -m unittest discover -s tests -p 'test_*.py' -v
-
-  inline:
-    needs: policy
-    if: needs.policy.outputs.reuse != 'true' && needs.policy.outputs.model != 'true' && needs.policy.outputs.trusted == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.REPO_GUARD_INLINE == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Comment only on new report entries in changed lines
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py pr "$PR_NUMBER" --publish --output "$RUNNER_TEMP"
-
-  code-scanning:
-    needs: [policy, metadata, reviewers]
-    if: "!cancelled() && needs.policy.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.REPO_GUARD_SARIF == 'true'"
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: needs.policy.outputs.model == 'true'
-        with:
-          name: ${{ needs.policy.outputs.key }}
-          path: ${{ runner.temp }}/verified
-      - name: Check complete SARIF source for this revision
-        id: sarif
-        env:
-          MODEL_REVIEW: ${{ needs.policy.outputs.model }}
-          PANEL_DIGEST: ${{ needs.reviewers.outputs.digest }}
-        run: |
-          set -euo pipefail
-          cli=plugins/repo-guard/skills/review-repo/scripts/guard.py
-          if [[ "$MODEL_REVIEW" == true ]]; then
-            python3 -IB "$cli" publishable-sarif "$RUNNER_TEMP/verified" "$PANEL_DIGEST" "$RUNNER_TEMP/checked.sarif" --panel
-          else
-            python3 -IB "$cli" ci --output "$RUNNER_TEMP/guard"
-            digest=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"]["report.json"])' "$RUNNER_TEMP/guard/integrity.json")
-            python3 -IB "$cli" publishable-sarif "$RUNNER_TEMP/guard" "$digest" "$RUNNER_TEMP/checked.sarif"
-          fi
-          echo ready=true >> "$GITHUB_OUTPUT"
-      - name: Publish to GitHub Code Scanning
-        if: steps.sarif.outputs.ready == 'true'
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
-        with:
-          sarif_file: ${{ runner.temp }}/checked.sarif
-          category: repo-guard-${{ needs.policy.outputs.model == 'true' && 'panel' || 'metadata' }}
-
-  reviewers:
-    needs: policy
-    outputs:
-      digest: ${{ steps.panel.outputs.report_sha256 }}
-      verdict: ${{ steps.panel.outputs.verdict }}
-    if: needs.policy.outputs.model == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
-    environment: repo-guard-ai
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      PRIOR: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
-      MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
-      THRESHOLD: ${{ github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      BASE: ${{ github.event.pull_request.base.sha || '' }}
-      RG_REQUIRE_SEALED: 'true'
-      PROVIDER: ${{ vars.REPO_GUARD_PROVIDER || 'openai' }}
-      MODEL: ${{ vars.REPO_GUARD_MODEL }}
-      REASONING: ${{ vars.REPO_GUARD_REASONING }}
-      LIMIT: ${{ vars.REPO_GUARD_AGENTS || '3' }}
-      BUDGET: ${{ vars.REPO_GUARD_BUDGET || '200000' }}
-      REPO_GUARD_HOME: ${{ github.workspace }}/review-journal
-      ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-      ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-      ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-      REPO_GUARD_OIDC_AUDIENCE: ${{ vars.REPO_GUARD_OIDC_AUDIENCE }}
-    steps:
-      - name: Require sandbox support
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y bubblewrap
-          bwrap --unshare-all --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 /usr/bin/true
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.HEAD_SHA }}
-          path: target
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Install optional federation client
-        if: env.PROVIDER == 'anthropic' && env.ANTHROPIC_FEDERATION_RULE_ID != ''
-        run: python3 -m pip install anthropic==2.25.0
-      - name: Require complete independent decisions
-        id: panel
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: bash trusted/.github/guard_stage.sh verify
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: "!cancelled() && steps.panel.outputs.report_sha256 != ''"
-        with:
-          name: ${{ needs.policy.outputs.key }}
-          path: ${{ runner.temp }}/verified
           retention-days: 1
-          if-no-files-found: error
 
   reports:
-    needs: [policy, metadata, reviewers]
+    needs: [policy, metadata]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Enforce required decisions
         env:
           POLICY: ${{ needs.policy.result }}
-          LOCAL: ${{ needs.policy.outputs.local }}
           META: ${{ needs.metadata.result }}
           MODEL: ${{ needs.policy.outputs.model }}
-          AI: ${{ needs.reviewers.result }}
-          VERDICT: ${{ needs.reviewers.outputs.verdict }}
         run: |
           test "$POLICY" = success
-          if [[ "$LOCAL" == true ]]; then test "$META" = success; fi
-          if [[ "$MODEL" == true ]]; then
-            test "$AI" = success
-            test "$VERDICT" = pass
-          fi
-
-  fixes:
-    needs: [policy, reviewers]
-    if: "!cancelled() && needs.reviewers.outputs.digest != '' && (vars.REPO_GUARD_FIXES == 'true' || vars.REPO_GUARD_INLINE == 'true')"
-    environment: repo-guard-ai
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      pull-requests: write
-      id-token: write
-    env:
-      PRIOR: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
-      MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
-      THRESHOLD: ${{ github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
-      REVIEW_DIGEST: ${{ needs.reviewers.outputs.digest }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      BASE: ${{ github.event.pull_request.base.sha || '' }}
-      RG_REQUIRE_SEALED: 'true'
-      PROVIDER: ${{ vars.REPO_GUARD_PROVIDER || 'openai' }}
-      MODEL: ${{ vars.REPO_GUARD_MODEL }}
-      REASONING: ${{ vars.REPO_GUARD_REASONING }}
-      LIMIT: ${{ vars.REPO_GUARD_AGENTS || '3' }}
-      BUDGET: ${{ vars.REPO_GUARD_BUDGET || '200000' }}
-      REPO_GUARD_HOME: ${{ github.workspace }}/review-journal
-      ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-      ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-      ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-      REPO_GUARD_OIDC_AUDIENCE: ${{ vars.REPO_GUARD_OIDC_AUDIENCE }}
-    steps:
-      - name: Require sandbox support
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y bubblewrap
-          bwrap --unshare-all --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 /usr/bin/true
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: trusted
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.HEAD_SHA }}
-          path: target
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Install optional federation client
-        if: env.PROVIDER == 'anthropic' && env.ANTHROPIC_FEDERATION_RULE_ID != ''
-        run: python3 -m pip install anthropic==2.25.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ${{ needs.policy.outputs.key }}
-          path: ${{ runner.temp }}/verified
-      - name: Verify handoff and optionally propose
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          FIXES: ${{ vars.REPO_GUARD_FIXES }}
-        run: |
-          if [[ "$FIXES" == true ]]; then
-            bash trusted/.github/guard_stage.sh propose
-          else
-            cd target
-            python3 -IB ../trusted/plugins/repo-guard/skills/review-repo/scripts/guard.py restore "$RUNNER_TEMP/verified" "$REVIEW_DIGEST"
-          fi
-      - name: Publish opted-in PR feedback
-        if: github.event_name == 'pull_request' && vars.REPO_GUARD_INLINE == 'true'
-        working-directory: target
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          SUGGEST: ${{ vars.REPO_GUARD_SUGGEST }}
-        run: |
-          cli=../trusted/plugins/repo-guard/skills/review-repo/scripts/guard.py
-          python3 -IB "$cli" review-pr latest "$NUMBER" --publish
-          if [[ "$SUGGEST" == true && -d "$RUNNER_TEMP/patch-review/patches" ]]; then
-            python3 -IB "$cli" suggest-pr latest "$NUMBER" --panel-approved --publish > "$RUNNER_TEMP/suggestions.log"
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: "!cancelled() && vars.REPO_GUARD_FIXES == 'true'"
-        with:
-          name: fixes-${{ github.run_id }}
-          path: ${{ runner.temp }}/patch-review
-          if-no-files-found: ignore
-          retention-days: 3
+          test "$META" = success
+          test "$MODEL" = false

@@ -5,14 +5,25 @@ cli="$GITHUB_WORKSPACE/trusted/plugins/repo-guard/skills/review-repo/scripts/gua
 policy="$GITHUB_WORKSPACE/trusted/.github/review-policy.md"
 common=(--provider="$PROVIDER" --model="$MODEL" --evidence "$policy" --send --agents="$LIMIT" --budget="$BUDGET")
 if [[ -n "$REASONING" ]]; then common+=(--reasoning="$REASONING"); fi
+if [[ "$PROVIDER" != codex || "${RG_REQUIRE_SEALED:-}" == true ]]; then common+=(--sealed); fi
 case "$1" in
   verify)
     if [[ -n "$BASE" ]]; then common+=(--base="$BASE"); fi
-    python3 -IB "$cli" ci-review --source --head="$HEAD_SHA" --fail-on off --output "$RUNNER_TEMP/verified" "${common[@]}" > "$RUNNER_TEMP/review.log"
+    if [[ -n "${PRIOR:-}" ]]; then common+=(--prior-head="$PRIOR"); fi
+    rc=0
+    python3 -IB "$cli" ci-review --source --head="$HEAD_SHA" --fail-on="${THRESHOLD:-high}" --min-confidence="${MINIMUM:-any}" --output "$RUNNER_TEMP/verified" "${common[@]}" > "$RUNNER_TEMP/review.log" || rc=$?
+    python3 -IB "$cli" receipt "$RUNNER_TEMP/verified" "$rc"
     ;;
   propose)
-    if python3 -I -c 'import json,sys;sys.exit(0 if json.load(open(sys.argv[1]))["rows"] else 1)' "$RUNNER_TEMP/verified/verified.json"; then
-      python3 -IB "$cli" draft latest --select all --verify-patches --revise --max-output 4096 "${common[@]}" > "$RUNNER_TEMP/patch.log"
+    if [[ -n "${REVIEW_DIGEST:-}" ]]; then
+      python3 -IB "$cli" restore "$RUNNER_TEMP/verified" "$REVIEW_DIGEST"
+    fi
+    count=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["rows"]))' "$RUNNER_TEMP/verified/verified.json")
+    if [[ "$count" -gt 0 ]]; then
+      rc=0
+      python3 -IB "$cli" draft latest --select all --verify-patches --revise --max-output 4096 "${common[@]}" > "$RUNNER_TEMP/patch.log" || rc=$?
+      if [[ "$rc" != 0 && "$rc" != 3 ]]; then exit "$rc"; fi
+      if [[ "$rc" == 3 ]]; then echo "::warning::Some proposals were not approved. Inspect PATCH_STATUS.md."; fi
       python3 -IB "$cli" check-worktree latest
       python3 -IB "$cli" export latest "$RUNNER_TEMP/patch-review"
       python3 -I - "$REPO_GUARD_HOME" "$RUNNER_TEMP/patch-review" <<'PY'

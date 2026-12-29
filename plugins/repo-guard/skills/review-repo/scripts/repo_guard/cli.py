@@ -187,8 +187,18 @@ def parser():
         prog="repo-guard",
         description="Review supplied reports. Model calls require --send. PR and hosted commands use GitHub.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 6.0.0")
+    p.add_argument("--version", action="version", version="Repo Guard 7.0.0")
     subs = p.add_subparsers(dest="command")
+    for name in ("receipt", "restore", "review-pr"):
+        command = subs.add_parser(name)
+        command.add_argument("target")
+        if name == "receipt":
+            command.add_argument("code", type=int)
+        if name == "restore":
+            command.add_argument("digest")
+        if name == "review-pr":
+            command.add_argument("number", type=int)
+            command.add_argument("--publish", action="store_true")
     team = subs.add_parser("panel", help="preview or run three independent reviews")
     team.add_argument("run")
     team.add_argument(
@@ -216,6 +226,12 @@ def parser():
     triage = subs.add_parser(
         "triage", help="prioritize supplied reports with optional review panels"
     )
+    triage.add_argument("--deployment", action="append", default=[])
+    triage.add_argument("--connector-export", action="append", default=[])
+    triage.add_argument("--tui", action="store_true")
+    triage.add_argument("--theme", choices=("auto", "light", "dark"), default="auto")
+    for flag in ("ascii", "icons", "reduced-motion"):
+        triage.add_argument("--" + flag, action="store_true")
     triage.add_argument("--sealed", action="store_true")
     triage.add_argument("--memory-mib", type=int)
     triage.add_argument(
@@ -231,12 +247,19 @@ def parser():
     draft = subs.add_parser("draft", help="propose exact edits for verified findings")
     draft.add_argument("run")
     draft.add_argument("--evidence", required=True)
-    draft.add_argument("--verify-patches", action="store_true")
+    draft.add_argument("--sealed", action="store_true")
+    draft.add_argument("--test-json", help="Trusted test argv as JSON, always isolated")
+    draft.add_argument("--verify-patches", action="store_true", default=True)
     draft.add_argument("--revise", action="store_true")
     check = subs.add_parser("check-worktree")
     check.add_argument("run")
     review_ci = subs.add_parser(
         "ci-review", help="require a panel for eligible committed reports"
+    )
+    review_ci.add_argument("--sealed", action="store_true")
+    review_ci.add_argument("--prior-head")
+    review_ci.add_argument(
+        "--min-confidence", choices=("any", "low", "medium", "high"), default="any"
     )
     review_ci.add_argument("--evidence", required=True)
     review_ci.add_argument("--head", default="HEAD")
@@ -245,7 +268,12 @@ def parser():
     review_ci.add_argument("--output", required=True)
     review_ci.add_argument("--fail-on", choices=LEVELS, default="high")
     review_ci.add_argument("--include-legacy", action="store_true")
-    for cmd in (team, bulk, repeat, triage, draft, review_ci):
+    remind = subs.add_parser("remind")
+    remind.add_argument("--once", action="store_true")
+    privacy = subs.add_parser("private-export")
+    privacy.add_argument("run")
+    privacy.add_argument("--output", required=True)
+    for cmd in (team, bulk, repeat, triage, draft, review_ci, privacy):
         cmd.add_argument(
             "--agents", type=int, default=3, help="global simultaneous sessions (1..16)"
         )
@@ -253,6 +281,8 @@ def parser():
             "--adaptive", action="store_true", default=cmd in (triage, review_ci)
         )
         cmd.add_argument("--reasoning", choices=("low", "medium", "high"))
+        cmd.add_argument("--read", action="append", default=[])
+        cmd.add_argument("--expand", action="store_true")
         cmd.add_argument("--radius", type=int, default=4)
         cmd.add_argument(
             "--source",
@@ -307,7 +337,7 @@ def parser():
                 help="persist model and replace current notes",
             )
     policy = subs.add_parser(
-        "gate", help="check local review confidence and source severity"
+        "gate", help="check local review confidence and effective severity"
     )
     policy.add_argument("run")
     live = subs.add_parser("live", help="follow stages and review activity")
@@ -321,6 +351,7 @@ def parser():
     dash = subs.add_parser("dashboard", help="live terminal dashboard")
     dash.add_argument("run", nargs="?", default="latest")
     dash.add_argument("--ascii", action="store_true")
+    dash.add_argument("--icons", action="store_true")
     dash.add_argument("--theme", choices=("auto", "light", "dark"), default="auto")
     dash.add_argument("--reduced-motion", action="store_true")
     dash.add_argument("--menu", action="store_true", help="open classic review menu")
@@ -350,6 +381,7 @@ def parser():
     )
     suggest.add_argument("run")
     suggest.add_argument("number", type=int)
+    suggest.add_argument("--panel-approved", action="store_true")
     suggest.add_argument("--publish", action="store_true")
     sub = subs.add_parser("doctor", help="check prerequisites")
     sub.add_argument("--sandbox", action="store_true")
@@ -467,6 +499,25 @@ def main():
 
 def dispatch(p, args):
     cmd = args.command
+    if cmd in ("remind", "private-export"):
+        from . import delivery
+
+        if cmd == "remind":
+            return delivery.reminders(args.once)
+        return delivery.privacy(args)
+    if cmd in ("receipt", "restore", "review-pr"):
+        from . import delivery
+
+        if cmd == "receipt":
+            return delivery.receipt(args.target, args.code)
+        if cmd == "restore":
+            show(delivery.restore(args.target, args.digest))
+            return 0
+        return delivery.reviewed_comments(args.target, args.number, args.publish)
+    if cmd in ("ci-review", "draft") and args.sealed:
+        from .sealed import launch
+
+        return launch(args)
     if not cmd and not sys.stdin.isatty():
         p.print_help()
     elif cmd in (None, "dashboard"):
@@ -560,6 +611,25 @@ def dispatch(p, args):
                 return 0
             with runs.writer(current["id"]) as key:
                 args.run = key
+                if (
+                    args.tui
+                    and args.send
+                    and sys.stdin.isatty()
+                    and sys.stdout.isatty()
+                ):
+                    from concurrent.futures import ThreadPoolExecutor
+
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        job = executor.submit(batch, args)
+                        try:
+                            fullscreen(key, args)
+                        finally:
+                            if (runs.folder(key) / "control").exists() and (
+                                runs.folder(key) / "control"
+                            ).read_text() == "pause":
+                                write(runs.folder(key) / "control", "cancel")
+                        return job.result()
+                args.tui = False
                 return batch(args)
     elif cmd == "control":
         write(runs.folder(args.run) / "control", args.action)

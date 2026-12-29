@@ -31,6 +31,11 @@ def extra_reports(folder, run, write, save, md):
             conditions.append(
                 f"- {md(k)} · diperlukan {md(v)} · dinyatakan {md(actual)}"
             )
+        for fact in r.get("conditions", []):
+            conditions.append(
+                f"- {md(fact['key'])} · {fact['result']} · "
+                + ", ".join(md(x["path"]) for x in fact["sources"])
+            )
         conditions.append("")
         triage.append(
             f"- {fid} · {md(r['rule'])} · {r['status']} · {r.get('assessed_severity', 'unrated')} · sumber {r['severity']}"
@@ -72,7 +77,7 @@ def extra_reports(folder, run, write, save, md):
         notes.append(md(patch["reason"]))
     write(folder / "PATCH_STATUS.md", "\n".join(notes) + "\n")
     receipt = {
-        "version": "6.0.0",
+        "version": "7.0.0",
         "run": run["id"],
         "revision": run["rev"],
         "base": run.get("base"),

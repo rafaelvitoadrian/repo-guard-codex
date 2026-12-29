@@ -36,23 +36,43 @@ def memory_command(mib):
 
 
 def launch(args):
+    ci = args.command == "ci-review"
+    draft = args.command == "draft"
+    if ci or draft:
+        if not args.send or (draft and args.test_json):
+            raise ValueError("Use sealed API review without custom test commands")
+        args.choose = args.pause_after = args.revisit = args.evidence_dir = (
+            args.memory_mib
+        ) = None
+        args.ref = args.head if ci else "HEAD"
+        if draft:
+            from . import drafts
+
+            original = runs.read(args.run)
+            drafts.require_clean(
+                drafts.selected(original, args.select), set(args.allow_file)
+            )
+            if original.get("patch") or original["rev"] != commit("HEAD"):
+                raise ValueError("Require unpatched HEAD")
+            args.base = None
     if (
         not args.sealed
         or args.choose
         or args.pause_after
         or args.revisit
+        or getattr(args, "connector_export", None)
         or args.evidence_dir
     ):
         raise ValueError(
             "Use --sealed with explicit reports, --doc, --scope and --source only"
         )
     if args.send:
-        if not args.source or args.provider == "codex":
+        if (not args.source and not draft) or args.provider == "codex":
             raise ValueError(
                 "Sealed transmission requires --source and an API provider"
             )
         broker.configure(args)
-    paths = evidence.triage_paths(args.reports)
+    paths = [] if ci or draft else evidence.triage_paths(args.reports)
     if len(paths) > 100:
         raise ValueError("Max 100 reports")
     root = runs.root()
@@ -88,10 +108,25 @@ def launch(args):
             ref=revision,
             base=base,
             sealed=False,
+            sealed_child=True,
             memory_mib=None,
             isolated=False,
             fresh=True,
         )
+        if ci or draft:
+            (tmp / "policy").write_bytes(local(args.evidence))
+            cfg.update(evidence="/input/policy", head=revision)
+            if ci:
+                if Path(args.output).exists():
+                    raise ValueError("Choose a fresh output")
+                cfg.update(
+                    output="/tmp/results",
+                    prior_head=commit(args.prior_head) if args.prior_head else None,
+                )
+            else:
+                (out / original["id"]).mkdir()
+                runs.save(out / original["id"] / "state.json", original)
+                cfg["run"] = original["id"]
         code = "import sys;sys.path.insert(0,'/app');from repo_guard.sealed import child;child()"
         cmd = (
             memory_command(args.memory_mib)
@@ -149,7 +184,25 @@ def launch(args):
         if run["rev"] != revision or run["stage"] != "complete":
             raise ValueError("Incomplete sealed journal")
         dest = runs.folder(run["id"])
-        dest.mkdir(mode=0o700)
+        if draft:
+            if run["id"] != original["id"]:
+                raise ValueError("Wrong session")
+            if run.get("patch"):
+                runs.require_approval(run)
+                src = states[0].parent / "patches"
+                if src.is_symlink() or runs.bundle_files(src) != run["patch"]["files"]:
+                    raise ValueError("Invalid output")
+                from .patches import check
+
+                check(src, revision)
+                with tempfile.TemporaryDirectory(dir=dest) as stage:
+                    directory = Path(stage) / "patches"
+                    directory.mkdir()
+                    for name in runs.bundle_files(src):
+                        (directory / name).write_bytes(local(src / name))
+                    directory.rename(dest / "patches")
+        else:
+            dest.mkdir(mode=0o700)
         run["isolation"] = {
             "sealed": True,
             "scratch": "tmpfs",
@@ -162,6 +215,12 @@ def launch(args):
             from .monitor import render
 
             render(run, dest / "live.html")
+        if ci:
+            from .reports import export
+
+            if run.get("ci_result", {}).get("exit_code") != result:
+                raise ValueError("Incomplete CI decision")
+            export(Path(args.output), runs.public(run))
         print(dest / "report")
         return result if result >= 0 else 2
 
@@ -176,6 +235,8 @@ def child():
     sys.stdout = sys.stderr
     subprocess.run(["git", "init", "-q", "--object-format=" + fmt], check=True)
     os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = "/objects"
+    if cfg["command"] in ("ci-review", "draft"):
+        subprocess.run(["git", "update-ref", "HEAD", cfg["head"]], check=True)
     runs.root = lambda: Path("/journal")
     lock = Lock()
 

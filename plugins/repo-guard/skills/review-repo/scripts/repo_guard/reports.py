@@ -98,10 +98,14 @@ def md(s):
 
 def export(folder, run):
     run = redact(run)
-    confirmed = [r for r in run["rows"] if r["status"] == "verified"]
+    from .outcomes import completeness, effective, narrative, verified
+
+    confirmed = list(verified(run))
+    health = completeness(run)
     run["stamp"] = {
         "revision": run["rev"],
         "verified": len(confirmed),
+        "verification": health,
         "severity": dict(Counter(r["severity"] for r in confirmed)),
         "pending": sum(
             r["status"] == "needs-review" and r["id"] not in run.get("legacy", [])
@@ -109,6 +113,7 @@ def export(folder, run):
         ),
         "legacy": len(run.get("legacy", [])),
         "complete": bool(run["inputs"])
+        and not health["incomplete"]
         and all(
             r["status"] in ("verified", "unsupported")
             or r["id"] in run.get("legacy", [])
@@ -147,7 +152,7 @@ def export(folder, run):
             r["id"],
             r["rule"],
             location(r),
-            r["severity"],
+            effective(r),
             r["location_check"],
             r["status"],
             r["count"],
@@ -199,6 +204,10 @@ def export(folder, run):
     if evidence:
         lines += ["", "## Catatan verifikasi", ""] + ["- " + md(x) for x in evidence]
     save(folder / "verified.json", {"stamp": run["stamp"], "rows": confirmed})
+    write(
+        folder / "verified.jsonl",
+        "".join(json.dumps(r, ensure_ascii=True) + "\n" for r in confirmed),
+    )
     save(folder / "verified.sarif", sarif(dict(run, rows=confirmed)))
     write(
         folder / "VERIFIED.md",
@@ -208,10 +217,7 @@ def export(folder, run):
                 f"Commit {run['rev']} · {len(confirmed)} terverifikasi · {run['stamp']['pending']} menunggu",
                 "",
             ]
-            + [
-                f"- {r['id']} · {r['severity']} · {md(r['rule'])} · {md(location(r))}"
-                for r in confirmed
-            ]
+            + narrative(run, confirmed, md, location)
         )
         + "\n",
     )
@@ -316,6 +322,17 @@ def patch_notes(folder, run):
             f"Bagian {i} · {fid} · {md(row['rule'])} · {md(location(row))}",
             "",
             f"SHA-256 `{patch['files'][name]}`",
+            "Tes otomatis · "
+            + md(
+                next(
+                    (
+                        a.get("test", {})
+                        for a in run.get("attempts", [])
+                        if a.get("sha256") == patch["files"][name]
+                    ),
+                    "belum diukur",
+                )
+            ),
             "",
             f"Status {row['status']} · keyakinan {row.get('confidence', '—')}",
             "",

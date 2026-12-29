@@ -103,3 +103,24 @@ with patch.object(broker,"exchange",side_effect=answer) as api:
     assert result["isolation"]["sealed"] and result["rows"][0]["status"]=="verified"
 print("PASS: sealed coordinator on tmpfs using a mock HTTPS broker")
 PY
+
+export REPO_GUARD_HOME=$(mktemp -d "$tmp/seal.XXXXXX")
+python3 -IB - "$(dirname "$cli")" <<'PY'
+import json,sys,uuid,os
+from unittest.mock import patch
+sys.path.insert(0,sys.argv[1])
+from repo_guard import cli,broker,runs
+def mock(provider,model,body,timeout):
+    s=body["messages"][-1]["content"]
+    vote="propose" if "You are the author." in s else "approve" if '"diff":' in s else "verified"
+    e=json.dumps([dict(path="sample.py",before="return 30",after="return 7")]) if vote=="propose" else "mock"
+    return json.dumps({"id":str(uuid.uuid4()),"usage":{"prompt_tokens":11,"completion_tokens":8},"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"verdict":vote,"evidence":e,"severity":"low"})}}]})
+with patch.object(broker,"exchange",side_effect=mock):
+    p=cli.parser()
+    for items in (["ci-review","--source","--output",os.environ["REPO_GUARD_HOME"]+"/verified"],["draft","latest","--verify-patches"]):
+        args=p.parse_args(items+["--sealed","--provider","openai","--model","demo","--evidence","POLICY.md","--send"])
+        assert cli.dispatch(p,args)==0
+    runs.require_approval(runs.read("latest"))
+    print("PASS sealed CI and draft")
+
+PY

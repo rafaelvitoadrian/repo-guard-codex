@@ -95,6 +95,20 @@ def deployment(run):
         row["conflicts"] = sorted(
             set(required).intersection(run.get("conflicting_facts", []))
         )
+        row["conditions"] = [
+            {
+                "key": key,
+                "result": "conflict"
+                if key in row["conflicts"]
+                else "unknown"
+                if key in missing
+                else "not met"
+                if key in mismatch
+                else "met",
+                "sources": run.get("citations", {}).get(key, []),
+            }
+            for key in required
+        ]
         row["missing_facts"] = missing
         row["mismatched_facts"] = mismatch
 
@@ -151,10 +165,12 @@ def sarif(run):
         "unknown": "none",
     }
     results = []
+    from .outcomes import effective
+
     for row in run["rows"]:
         result = {
             "ruleId": row["rule"],
-            "level": levels[row["severity"]],
+            "level": levels[effective(row)],
             "message": {
                 "text": f"{row['rule']} · {row['status']} · {row['location_check']}"
             },
@@ -162,7 +178,8 @@ def sarif(run):
             "properties": {
                 "status": row["status"],
                 "deployment": row.get("deployment", "unknown"),
-                "severity": row["severity"],
+                "severity": effective(row),
+                "source_severity": row.get("source_severity", row["severity"]),
                 **{
                     key: row[key]
                     for key in (
@@ -197,7 +214,7 @@ def sarif(run):
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [
             {
-                "tool": {"driver": {"name": "Repo Guard", "version": "6.0.0"}},
+                "tool": {"driver": {"name": "Repo Guard", "version": "7.0.0"}},
                 "results": results,
             }
         ],

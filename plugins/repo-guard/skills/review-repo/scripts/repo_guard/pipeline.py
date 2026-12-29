@@ -35,6 +35,10 @@ def verify(args):
         if not files:
             raise ValueError("Required reports unavailable")
         run = runs.start(files, revision, base, "deep")
+    if base:
+        from .inputs import delta
+
+        run["delta"] = delta(snapshot(base, prefix, "deep")["rows"], run["rows"])
     if base and not args.include_legacy:
         baseline(run, snapshot(base, prefix, "deep"))
     selected = [r for r in run["rows"] if r["id"] not in set(run.get("legacy", []))]
@@ -50,7 +54,15 @@ def verify(args):
         incomplete = bool(rc) or any(
             r["status"] not in ("verified", "unsupported") for r in selected
         )
-        blocked = gate(run, args.fail_on, "any", source=False)
+        from .tracking import track
+
+        args.effort = "deep"
+        held = track(run, args, prefix, snapshot)
+        blocked = gate(run, args.fail_on, args.min_confidence, source=False)
+        if held:
+            unseen = set(held) - {r["id"] for r in run["rows"]}
+            run["policy"]["blocked"] = sorted(set(run["policy"]["blocked"]) | unseen)
+            blocked = blocked or bool(unseen)
         rc = 2 if incomplete else 3 if blocked else 0
         run["ci_result"] = {
             "exit_code": rc,

@@ -105,6 +105,10 @@ def records(data):
                 uri = loc.get("artifactLocation", {}).get("uri")
                 yield {
                     "rule": item.get("ruleId"),
+                    **{
+                        k: item.get("properties", {}).get(k)
+                        for k in ("impact", "recommendation")
+                    },
                     "fingerprint": item.get("partialFingerprints", {}).get(
                         "primaryLocationLineHash"
                     )
@@ -171,6 +175,11 @@ def parse(data, source):
                 {
                     "id": key,
                     "anchor": anchor,
+                    **{
+                        k: clean(r[k], 1024)
+                        for k in ("impact", "recommendation")
+                        if r.get(k)
+                    },
                     "rule": rule,
                     "path": path,
                     "line": line,

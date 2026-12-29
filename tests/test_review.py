@@ -159,7 +159,7 @@ class Review(unittest.TestCase):
                 "integrity.json",
                 "VERIFIED.md",
                 "verified.sarif",
-                "verified.json",
+                "verified.json","verified.jsonl",
                 "patches.jsonl",
             }:
                 self.assertIn("REDACTED", f.read_text())
@@ -348,7 +348,7 @@ else:
                 "integrity.json",
                 "VERIFIED.md",
                 "verified.sarif",
-                "verified.json",
+                "verified.json","verified.jsonl",
                 "patches.jsonl",
             },
         )
@@ -765,7 +765,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tok
         self.cli("hosted", "--latest-commit", "HEAD", "--import-report", env=env)
         self.assertEqual(self.row()["severity"], "medium")
         self.cli("install-cli", "--bin-dir", self.repo / "bin")
-        self.assertIn("6.0.0", self.proc(self.repo / "bin/repo-guard", "--version"))
+        self.assertIn("7.0.0", self.proc(self.repo / "bin/repo-guard", "--version"))
         self.assertIn("git OK", self.cli("doctor"))
 
     def test_5_suggest_pr(self):

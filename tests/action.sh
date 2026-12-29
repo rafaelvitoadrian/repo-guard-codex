@@ -24,7 +24,9 @@ git commit -qm head
 RG_HEAD=$(git rev-parse HEAD)
 export RG_HEAD
 bash "$tmp/run.sh"
-out=$(cut -d= -f2- "$GITHUB_OUTPUT")
+out=$(sed -n 's/^directory=//p' "$GITHUB_OUTPUT")
+grep -q "^verdict=pass" "$GITHUB_OUTPUT"
+test -s "$out/receipt.json"
 test -s "$out/index.html"
 grep -qF 'Baru **1**' "$GITHUB_STEP_SUMMARY"
 grep -qF 'line-present' "$out/REPORT.md"

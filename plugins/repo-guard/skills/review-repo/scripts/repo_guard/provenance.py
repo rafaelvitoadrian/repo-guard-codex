@@ -34,12 +34,14 @@ def audit(run, path, text, start=1):
 def resolve(run):
     docs = run.get("scope", {}).get("documents", {})
     resolutions = run.get("resolutions", {})
-    if not docs and not resolutions:
+    if not docs and not resolutions and not run.get("declarations"):
         return
     paths = tree(run["rev"])
     ctx = run.setdefault("context", {})
     facts = ctx.setdefault("facts", {})
     claims = defaultdict(list)
+    for claim in run.get("declarations", []):
+        claims[claim["key"]].append(claim)
     for path, oid in docs.items():
         if paths[path][0] != oid:
             raise ValueError("Stale declaration")

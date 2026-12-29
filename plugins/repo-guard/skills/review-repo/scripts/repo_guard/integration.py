@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .inputs import commit, git
 from .metadata import redact
+from .outcomes import effective
 
 LEVELS = ("off", "info", "low", "medium", "high", "critical")
 
@@ -17,6 +18,10 @@ def gate(run, threshold, minimum="any", source=True):
     levels = ["any", "low", "medium", "high"]
     field = "source_confidence" if source else "confidence"
     legacy = set(run.get("legacy", []))
+
+    def impact(r):
+        return r["severity"] if source else effective(r)
+
     blocked = [
         r["id"]
         for r in run["rows"]
@@ -28,8 +33,7 @@ def gate(run, threshold, minimum="any", source=True):
             or levels.index(r[field]) >= levels.index(minimum)
         )
         and (
-            r["severity"] == "unknown"
-            or LEVELS.index(r["severity"]) >= LEVELS.index(threshold)
+            impact(r) == "unknown" or LEVELS.index(impact(r)) >= LEVELS.index(threshold)
         )
     ]
     run["policy"] = {
@@ -41,7 +45,7 @@ def gate(run, threshold, minimum="any", source=True):
     return bool(blocked)
 
 
-def comments(run, number, publish):
+def comments(run, number, publish, verified=False):
     """Only annotate new entries on added lines. Never include report text."""
     base = git("merge-base", run["base"], run["rev"]).strip().decode()
     added = set(run["delta"]["added"])
@@ -78,6 +82,10 @@ def comments(run, number, publish):
             continue
         tag = f"<!-- repo-guard:{run['rev']}:{r['id']} -->"
         body = f"Repo Guard · **{r['severity']}** · ID {r['id']}. Entri baru dari laporan. Perlu verifikasi independen.\n{tag}"
+        if verified:
+            blocked = r["id"] in run["policy"]["blocked"]
+            tag = f"<!-- repo-guard-verified:{run['rev']}:{r['id']} -->"
+            body = f"Repo Guard · {r['id']} · verified **{effective(r)}** · confidence {r['confidence']}. {len(r['reviews'])} independent votes. Gate {run['policy']['threshold']} · {'blocked' if blocked else 'below threshold'}.\n{tag}"
         planned.append({"path": path, "line": r["line"], "side": "RIGHT", "body": body})
         if len(planned) >= 20:
             break
@@ -224,6 +232,7 @@ raise SystemExit(main())"""
             "TRIAGE.md",
             "audit.json",
             "verified.json",
+            "verified.jsonl",
             "verified.sarif",
             "VERIFIED.md",
             "integrity.json",

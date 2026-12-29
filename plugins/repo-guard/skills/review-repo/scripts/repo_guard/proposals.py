@@ -33,12 +33,14 @@ def suggest_pr(args):
     from .pull import ensure_local, refs
 
     run = runs.read(args.run)
+    allowed = "validated / accepted"
+    if args.panel_approved:
+        if run.get("ci_result", {}).get("incomplete", True):
+            raise ValueError("Complete CI review required")
+        runs.require_approval(run)
+        allowed = "validated / pending"
     base, head, state = refs(args.number)
-    if (
-        state != "open"
-        or head != run["rev"]
-        or runs.bundle_status(run) != "validated / accepted"
-    ):
+    if state != "open" or head != run["rev"] or runs.bundle_status(run) != allowed:
         raise ValueError("Expected an open PR at the approved revision")
     ensure_local(base)
     base = git("merge-base", base, head).decode().strip()
@@ -55,6 +57,7 @@ def suggest_pr(args):
         text = raw.decode()
         if text.startswith("Repo-Guard: "):
             header, _, text = text.partition("\n\n")
+            header = header.split("\nConfidence: ")[0]
             if not re.fullmatch(
                 rf"Repo-Guard: {fid}\nRevision: {head}\nAttempt: [1-9][0-9]*", header
             ):

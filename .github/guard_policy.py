@@ -99,15 +99,29 @@ if __name__ == "__main__":
                 "BUDGET",
                 "RULE",
                 "ORG",
+                "THRESHOLD",
+                "MINIMUM",
+                "INLINE",
+                "SUGGEST",
                 "POLICY",
                 "EFFORT",
             )
         },
     )
     reuse = stages["model"] and previous(event, repo, key)
+    stages["reuse"] = reuse
     stages["model"] &= not reuse
     print("Reusing successful reviewer verdict" if reuse else "Selected stages", stages)
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
         for name, value in stages.items():
             print(name + "=" + str(value).lower(), file=f)
         print("key=" + key, file=f)
+    if os.getenv("GITHUB_STEP_SUMMARY") and os.environ["GITHUB_EVENT_NAME"] in (
+        "push",
+        "pull_request",
+    ):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print(
+                "### Repo Guard\nReview the changed files and the current report before merging.",
+                file=summary,
+            )

@@ -159,6 +159,15 @@ def start(paths, ref, base, effort, pause=None, options=None):
         from .metadata import context
 
         run["context"] = context(ctx)
+    from .contextual import declarations
+
+    run["declarations"] = declarations(options, run)
+    run["mode"] = getattr(options, "command", "review")
+    run["dirty"] = (
+        bool(git("status", "--porcelain", "--untracked-files=normal"))
+        if not os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        else None
+    )
     folder(key).mkdir(mode=0o700, parents=True)
     with writer(key):
         checkpoint(run)

@@ -32,6 +32,42 @@ inputs:
     description: Fail if any report location cannot be checked
     default: "false"
 outputs:
+  verdict:
+    description: Review verdict
+    value: ${{ steps.review.outputs.verdict }}
+  receipt:
+    description: Review receipt
+    value: ${{ steps.review.outputs.receipt }}
+  report:
+    description: Review report
+    value: ${{ steps.review.outputs.report }}
+  skipped:
+    description: Review skipped
+    value: ${{ steps.review.outputs.skipped }}
+  findings:
+    description: Review findings
+    value: ${{ steps.review.outputs.findings }}
+  critical:
+    description: Review critical
+    value: ${{ steps.review.outputs.critical }}
+  high:
+    description: Review high
+    value: ${{ steps.review.outputs.high }}
+  medium:
+    description: Review medium
+    value: ${{ steps.review.outputs.medium }}
+  low:
+    description: Review low
+    value: ${{ steps.review.outputs.low }}
+  info:
+    description: Review info
+    value: ${{ steps.review.outputs.info }}
+  unknown:
+    description: Review unknown
+    value: ${{ steps.review.outputs.unknown }}
+  report_sha256:
+    description: Review report_sha256
+    value: ${{ steps.review.outputs.report_sha256 }}
   directory:
     description: Path to generated reports
     value: ${{ steps.review.outputs.directory }}
@@ -61,5 +97,7 @@ runs:
         if [[ -n "$RG_BASE" ]]; then opts+=("--base=$RG_BASE"); fi
         if [[ "$RG_REQUIRED" == true ]]; then opts+=(--require-reports); fi
         if [[ "$RG_STRICT" == true ]]; then opts+=(--strict); fi
+        rc=0
         python3 -I -B "$GITHUB_ACTION_PATH/plugins/repo-guard/skills/review-repo/scripts/guard.py" ci \
-          --head="$RG_HEAD" --effort="$RG_EFFORT" --reports-dir="$RG_DIR" --output="$out" "${opts[@]}"
+          --head="$RG_HEAD" --effort="$RG_EFFORT" --reports-dir="$RG_DIR" --output="$out" "${opts[@]}" || rc=$?
+        python3 -IB "$GITHUB_ACTION_PATH/plugins/repo-guard/skills/review-repo/scripts/guard.py" receipt "$out" "$rc"

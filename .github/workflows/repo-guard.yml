@@ -24,6 +24,7 @@ jobs:
       trusted: ${{ steps.decide.outputs.trusted }}
       model: ${{ steps.decide.outputs.model }}
       key: ${{ steps.decide.outputs.key }}
+      reuse: ${{ steps.decide.outputs.reuse }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -33,6 +34,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           AI: ${{ vars.REPO_GUARD_AI }}
+          THRESHOLD: ${{ vars.REPO_GUARD_FAIL_ON }}
+          MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE }}
+          INLINE: ${{ vars.REPO_GUARD_INLINE }}
+          SUGGEST: ${{ vars.REPO_GUARD_SUGGEST }}
           DRAFTS: ${{ vars.REPO_GUARD_DRAFTS }}
           FORK_POLICY: ${{ vars.REPO_GUARD_FORKS }}
           BOTS: ${{ vars.REPO_GUARD_BOTS }}
@@ -45,7 +50,7 @@ jobs:
           RULE: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ORG: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
         run: python3 -IB .github/guard_policy.py
-  reports:
+  metadata:
     needs: policy
     if: needs.policy.outputs.local == 'true'
     runs-on: ubuntu-latest
@@ -74,7 +79,7 @@ jobs:
           reports-dir: reports
           effort: deep
           min-confidence: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
-          fail-on: ${{ github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
+          fail-on: ${{ (needs.policy.outputs.model == 'true' || needs.policy.outputs.reuse == 'true') && 'off' || github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
           require-reports: ${{ vars.REPO_GUARD_REQUIRE_REPORTS || 'false' }}
       - name: Save report
         if: ${{ !cancelled() && steps.guard.outputs.directory != '' }}
@@ -90,7 +95,7 @@ jobs:
 
   inline:
     needs: policy
-    if: needs.policy.outputs.trusted == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.REPO_GUARD_INLINE == 'true'
+    if: needs.policy.outputs.reuse != 'true' && needs.policy.outputs.model != 'true' && needs.policy.outputs.trusted == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.REPO_GUARD_INLINE == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -135,16 +140,23 @@ jobs:
 
   reviewers:
     needs: policy
+    outputs:
+      digest: ${{ steps.panel.outputs.report_sha256 }}
+      verdict: ${{ steps.panel.outputs.verdict }}
     if: needs.policy.outputs.model == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
     environment: repo-guard-ai
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
     env:
+      PRIOR: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
+      MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
+      THRESHOLD: ${{ github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BASE: ${{ github.event.pull_request.base.sha || '' }}
+      RG_REQUIRE_SEALED: 'true'
       PROVIDER: ${{ vars.REPO_GUARD_PROVIDER || 'openai' }}
       MODEL: ${{ vars.REPO_GUARD_MODEL }}
       REASONING: ${{ vars.REPO_GUARD_REASONING }}
@@ -156,6 +168,11 @@ jobs:
       ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
       REPO_GUARD_OIDC_AUDIENCE: ${{ vars.REPO_GUARD_OIDC_AUDIENCE }}
     steps:
+      - name: Require sandbox support
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          bwrap --unshare-all --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 /usr/bin/true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -171,21 +188,121 @@ jobs:
         if: env.PROVIDER == 'anthropic' && env.ANTHROPIC_FEDERATION_RULE_ID != ''
         run: python3 -m pip install anthropic==2.25.0
       - name: Require complete independent decisions
+        id: panel
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: bash trusted/.github/guard_stage.sh verify
-      - name: Propose and review fixes for verified reports
-        if: vars.REPO_GUARD_FIXES == 'true'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: "!cancelled() && steps.panel.outputs.report_sha256 != ''"
+        with:
+          name: ${{ needs.policy.outputs.key }}
+          path: ${{ runner.temp }}/verified
+          retention-days: 1
+          if-no-files-found: error
+
+  reports:
+    needs: [policy, metadata, reviewers]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce required decisions
+        env:
+          POLICY: ${{ needs.policy.result }}
+          LOCAL: ${{ needs.policy.outputs.local }}
+          META: ${{ needs.metadata.result }}
+          MODEL: ${{ needs.policy.outputs.model }}
+          AI: ${{ needs.reviewers.result }}
+          VERDICT: ${{ needs.reviewers.outputs.verdict }}
+        run: |
+          test "$POLICY" = success
+          if [[ "$LOCAL" == true ]]; then test "$META" = success; fi
+          if [[ "$MODEL" == true ]]; then
+            test "$AI" = success
+            test "$VERDICT" = pass
+          fi
+
+  fixes:
+    needs: [policy, reviewers]
+    if: "!cancelled() && needs.reviewers.outputs.digest != '' && (vars.REPO_GUARD_FIXES == 'true' || vars.REPO_GUARD_INLINE == 'true')"
+    environment: repo-guard-ai
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: write
+      id-token: write
+    env:
+      PRIOR: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
+      MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
+      THRESHOLD: ${{ github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
+      REVIEW_DIGEST: ${{ needs.reviewers.outputs.digest }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BASE: ${{ github.event.pull_request.base.sha || '' }}
+      RG_REQUIRE_SEALED: 'true'
+      PROVIDER: ${{ vars.REPO_GUARD_PROVIDER || 'openai' }}
+      MODEL: ${{ vars.REPO_GUARD_MODEL }}
+      REASONING: ${{ vars.REPO_GUARD_REASONING }}
+      LIMIT: ${{ vars.REPO_GUARD_AGENTS || '3' }}
+      BUDGET: ${{ vars.REPO_GUARD_BUDGET || '200000' }}
+      REPO_GUARD_HOME: ${{ github.workspace }}/review-journal
+      ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+      ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+      ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+      REPO_GUARD_OIDC_AUDIENCE: ${{ vars.REPO_GUARD_OIDC_AUDIENCE }}
+    steps:
+      - name: Require sandbox support
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          bwrap --unshare-all --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 /usr/bin/true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: target
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install optional federation client
+        if: env.PROVIDER == 'anthropic' && env.ANTHROPIC_FEDERATION_RULE_ID != ''
+        run: python3 -m pip install anthropic==2.25.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.policy.outputs.key }}
+          path: ${{ runner.temp }}/verified
+      - name: Verify handoff and optionally propose
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: bash trusted/.github/guard_stage.sh propose
+          FIXES: ${{ vars.REPO_GUARD_FIXES }}
+        run: |
+          if [[ "$FIXES" == true ]]; then
+            bash trusted/.github/guard_stage.sh propose
+          else
+            cd target
+            python3 -IB ../trusted/plugins/repo-guard/skills/review-repo/scripts/guard.py restore "$RUNNER_TEMP/verified" "$REVIEW_DIGEST"
+          fi
+      - name: Publish opted-in PR feedback
+        if: github.event_name == 'pull_request' && vars.REPO_GUARD_INLINE == 'true'
+        working-directory: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          SUGGEST: ${{ vars.REPO_GUARD_SUGGEST }}
+        run: |
+          cli=../trusted/plugins/repo-guard/skills/review-repo/scripts/guard.py
+          python3 -IB "$cli" review-pr latest "$NUMBER" --publish
+          if [[ "$SUGGEST" == true && -d "$RUNNER_TEMP/patch-review/patches" ]]; then
+            python3 -IB "$cli" suggest-pr latest "$NUMBER" --panel-approved --publish > "$RUNNER_TEMP/suggestions.log"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: "!cancelled() && vars.REPO_GUARD_FIXES == 'true'"
         with:
-          name: ${{ needs.policy.outputs.key }}
-          path: |
-            ${{ runner.temp }}/verified
-            ${{ runner.temp }}/patch-review
-          if-no-files-found: error
+          name: fixes-${{ github.run_id }}
+          path: ${{ runner.temp }}/patch-review
+          if-no-files-found: ignore
           retention-days: 3

@@ -9,6 +9,7 @@ from pathlib import Path
 from . import broker, panel, runs
 from .inputs import blob, commit, digest, local, safe_path, tree
 from .metadata import redact
+from .outcomes import effective
 from .proposals import patch_text
 
 
@@ -19,7 +20,7 @@ def selected(run, selector):
         if r["status"] == "verified" and not r.get("conflicts")
     }
     if selector == "high":
-        rows = {k: r for k, r in rows.items() if r["severity"] in ("critical", "high")}
+        rows = {k: r for k, r in rows.items() if effective(r) in ("critical", "high")}
     elif selector != "all":
         ids = selector.split(",")
         if not set(ids) <= rows.keys():
@@ -33,6 +34,8 @@ def selected(run, selector):
 def compatible(run, rows, extra):
     head = commit("HEAD")
     files = tree(run["rev"])
+    if head != run["rev"] and run.get("mode") == "triage" and run.get("dirty"):
+        raise ValueError("Review current HEAD first")
     if head != run["rev"]:
         now = tree(head)
         keys = (
@@ -72,7 +75,7 @@ def apply_edits(files, edits):
     return result
 
 
-def request(run, args, row, files, feedback, attempt):
+def request(run, args, row, files, feedback, attempt, ledger=None):
     data = {
         "files": files,
         "rule": row["rule"],
@@ -93,7 +96,10 @@ def request(run, args, row, files, feedback, attempt):
     broker.configure(args)
     if not 10 <= args.timeout <= 900:
         raise ValueError("Invalid timeout")
-    broker.reserve(args, run, data, 1)
+    if ledger:
+        ledger.take(data)
+    else:
+        broker.reserve(args, run, data, 1)
     if not args.send:
         print(json.dumps(data, indent=2))
         return
@@ -124,7 +130,26 @@ def request(run, args, row, files, feedback, attempt):
     return json.loads(vote["evidence"])
 
 
-def build(args, feedback=None):
+def require_clean(rows, extra):
+    paths = sorted(extra | {r["path"] for r in rows.values()})
+    if subprocess.run(
+        [
+            "git",
+            "--literal-pathspecs",
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD",
+            "--",
+            *paths,
+        ],
+        check=False,
+    ).returncode:
+        raise ValueError("Commit or restore changes to selected files before drafting")
+
+
+def build(args):
     run = runs.read(args.run)
     if run.get("patch"):
         raise ValueError("Bundle already attached")
@@ -134,6 +159,13 @@ def build(args, feedback=None):
         raise ValueError("Select up to 8 additional files")
     files = compatible(run, rows, extra)
     auto = getattr(args, "command", None) == "draft"
+    if auto and args.send:
+        from . import waves
+
+        if not getattr(args, "sealed_child", False):
+            require_clean(rows, extra)
+        args.patch_head = commit("HEAD")
+        return waves.build(args, run, rows, extra, files)
     if not auto and not args.edits:
         for fid, r in rows.items():
             print(fid, redact(r["path"]), fid + ".txt")
@@ -149,8 +181,6 @@ def build(args, feedback=None):
     messages = run.setdefault("patch_messages", {})
     preview = auto and not args.send
     for fid, row in rows.items():
-        if auto and not preview and runs.stop_requested(run):
-            return 130
         if not row.get("path"):
             raise ValueError("Finding path required")
         path = row["path"]
@@ -180,10 +210,8 @@ def build(args, feedback=None):
                             raise ValueError("Proposal budget exceeded")
                 before = {p: current[p] for p in sorted(extra | {path})}
                 if auto:
-                    edits = request(run, args, row, before, feedback, attempt)
-                    if preview:
-                        continue
-                    after = apply_edits(before, edits)
+                    request(run, args, row, before, None, attempt)
+                    continue
                 elif (root / (fid + ".json")).exists():
                     after = apply_edits(
                         before, json.loads(local(root / (fid + ".json")))
@@ -222,8 +250,6 @@ def build(args, feedback=None):
             )
             messages[fid] = attempt["reason"]
             if auto:
-                if not preview:
-                    runs.checkpoint(run)
                 raise ValueError(attempt["reason"]) from e
         if not preview:
             runs.checkpoint(run)
@@ -241,43 +267,12 @@ def build(args, feedback=None):
             (f"Repo-Guard: {run['id']}\nRevision: {run['rev']}\n\n" + full).encode()
         )
         run = runs.attach(run["id"], folder, chosen)
-    run["patch"]["require_parts"] = auto or len(parts) > 1
+    run["patch"]["require_parts"] = len(parts) > 1
     for item in run["attempts"]:
         if item.get("sha256") in run["patch"]["files"].values():
             item["state"] = "validated"
     runs.checkpoint(run)
     print(runs.folder(run["id"]) / "patches")
-    if not auto or not args.verify_patches:
-        return
-    for target in ["patch:" + k for k in chosen] + ["patch"]:
-        args.target = target
-        status = panel.panel(args)
-        if status:
-            return status
-        run = runs.read(args.run)
-        last = run["panels"][-1]
-        if last["result"] == "reject":
-            for item in run["attempts"]:
-                if item["state"] == "validated" and (
-                    target == "patch" or item["id"] == target[6:]
-                ):
-                    item["review"] = "reject"
-            runs.checkpoint(run)
-        if last["result"] == "approve":
-            continue
-        if last["result"] != "reject" or not args.revise or feedback is not None:
-            return 3
-        reasons = [v["evidence"] for v in last["votes"] if v["verdict"] == "reject"]
-        archive = runs.folder(run["id"]) / ("rejected-" + last["request"][:16])
-        (runs.folder(run["id"]) / "patches").rename(archive)
-        run.setdefault("rejected", []).append(
-            {"bundle": run.pop("patch"), "archive": archive.name}
-        )
-        for item in run["attempts"]:
-            if item["state"] == "validated":
-                item["state"] = "rejected"
-        runs.checkpoint(run)
-        return build(args, reasons)
 
 
 def check_worktree(key):

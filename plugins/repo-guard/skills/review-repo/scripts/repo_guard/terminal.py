@@ -1,11 +1,13 @@
 """Keyboard-driven dashboard. Render journal snapshots without running project code."""
 
+import os
 import time
 from collections import Counter
 
 from . import runs
 from .inputs import tree
 from .metadata import redact
+from .outcomes import effective
 from .reports import location
 
 
@@ -15,14 +17,31 @@ def content(run, page, paths, selected=None):
     patch = run.get("patch", {})
     if page == "Findings":
         return [
-            f"{r['id']}  {r['status']:<12} {r.get('rigor', 0):3}  {r.get('confidence', '-'):<7} {r['rule']} · {location(r)}"
+            f"{r['id']}  {effective(r):<8} {r['status']:<12} {r.get('rigor', 0):3}  {r.get('confidence', '-'):<7} {r['rule']} · {location(r)}"
             for r in rows
         ]
     if page == "Map":
         counts = Counter(r["path"] for r in rows)
+        marks = {}
+        for row in rows:
+            marks.setdefault(row["path"], []).append(
+                effective(row) if "severity" in row else "unknown"
+            )
+        for task in panels:
+            for name, span in task.get("ranges", {}).items():
+                marks.setdefault(name, []).append(
+                    f"L{span[0]}-{span[1]} "
+                    + ",".join(
+                        v["actor"]
+                        for v in task["votes"]
+                        if v["state"] not in ("queued", "done", "failed", "cancelled")
+                    )
+                )
         if selected is not None:
             return [
                 f"{counts[p]:4}  {p}  "
+                + " ".join(marks.get(p, []))
+                + " "
                 + ("#" * run.get("tiles", {}).get(p, 0).bit_length())
                 for p in paths[selected]
             ]
@@ -101,14 +120,27 @@ def fullscreen(key, options=None):
 
         from .reports import write
 
-        ascii_mode = getattr(options, "ascii", False)
+        ascii_mode = getattr(options, "ascii", False) or os.getenv("LC_ALL") in (
+            "C",
+            "POSIX",
+        )
+        icons = getattr(options, "icons", False) and not ascii_mode
+        reduced = (
+            getattr(options, "reduced_motion", False)
+            or bool(os.getenv("REPO_GUARD_SLOW_LINK"))
+            or 0 < curses.baudrate() < 19200
+        )
         theme = getattr(options, "theme", "auto")
-        if theme != "auto" and curses.has_colors():
+        if theme == "auto" and os.getenv("COLORFGBG"):
+            bg = os.environ["COLORFGBG"].split(";")[-1]
+            if bg.isdigit():
+                theme = "light" if int(bg) in (7, 15) else "dark"
+        if theme != "auto" and "NO_COLOR" not in os.environ and curses.has_colors():
             curses.start_color()
             colors = (curses.COLOR_BLACK, curses.COLOR_WHITE)
             curses.init_pair(1, *(colors if theme == "light" else colors[::-1]))
             screen.bkgd(" ", curses.color_pair(1))
-        screen.timeout(2000 if getattr(options, "reduced_motion", False) else 500)
+        screen.timeout(1800 if reduced else 350)
         detail = help_open = False
         index = pos = 0
         revision = selected = None
@@ -124,6 +156,18 @@ def fullscreen(key, options=None):
                     paths.setdefault(group, []).append(path)
             height, width = screen.getmaxyx()
             screen.erase()
+            stages = ["Import", "Evidence", "Votes", "Report", "Patches"]
+            stage = (
+                4
+                if run.get("patch")
+                else 0
+                if run["stage"] != "complete"
+                else 2
+                if any(p["result"] == "running" for p in run.get("panels", []))
+                else 3
+                if run.get("panels")
+                else 1
+            )
 
             def put(y, message, style=0, width=width, height=height):
                 if 0 <= y < height and width > 1:
@@ -165,6 +209,13 @@ def fullscreen(key, options=None):
                 3,
                 "    ".join(f"[{p}]" if n == index else p for n, p in enumerate(pages)),
                 curses.A_REVERSE,
+            )
+            put(
+                4,
+                (" \uf00c " if icons else " ")
+                + " > ".join(
+                    "[" + s + "]" if n == stage else s for n, s in enumerate(stages)
+                ),
             )
             lines = content(run, pages[index], paths, selected) or ["—"]
             pos = max(0, min(pos, len(lines) - 1))
@@ -249,6 +300,14 @@ def fullscreen(key, options=None):
                 pos += size if ch == curses.KEY_NPAGE else 1
             if ch in (curses.KEY_UP, ord("k"), curses.KEY_PPAGE):
                 pos -= size if ch == curses.KEY_PPAGE else 1
+            if ch == ord("m"):
+                index, pos, selected, detail = 1, 0, None, False
+            if ch == curses.KEY_HOME:
+                pos = 0
+            if ch == curses.KEY_END:
+                pos = len(lines) - 1
+            if ch == 12:
+                screen.clearok(True)
             if ch == ord("?"):
                 help_open = not help_open
             if ch in (ord("p"), ord("r"), ord("x")):

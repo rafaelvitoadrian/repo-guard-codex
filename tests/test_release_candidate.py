@@ -67,6 +67,55 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksum"):
             observe.collect(folder, "simulated")
 
+    def test_provider_failure_stops_queued_reviews(self):
+        for marker, expected in (
+            ("401 Unauthorized", "auth"),
+            ("429 Too Many Requests", "quota"),
+            ("403 Forbidden", "access"),
+        ):
+            with self.subTest(marker=marker):
+                env = self.fake()
+                counter = self.repo / "attempts.txt"
+                counter.write_text("")
+                (self.repo / "codex").write_text(
+                    "#!/usr/bin/env python3\n"
+                    "import pathlib, sys\n"
+                    "sys.stdin.read()\n"
+                    "with pathlib.Path(__file__).with_name('attempts.txt').open('a') as out: out.write('x')\n"
+                    f"print({marker!r}, file=sys.stderr)\n"
+                    "sys.exit(1)\n"
+                )
+                self.cli(
+                    "triage",
+                    "reports",
+                    "--source",
+                    "--send",
+                    "--agents",
+                    "1",
+                    "--rounds",
+                    "1",
+                    env=env,
+                    code=2,
+                )
+                self.assertEqual(counter.read_text(), "x")
+                state = self.state()
+                self.assertEqual(state["rows"][0]["status"], "needs-review")
+                self.assertEqual(state["progress"]["stage"], "incomplete")
+                export = json.loads(
+                    (self.latest().parent / "report" / "verified.json").read_text()
+                )
+                self.assertFalse(export["stamp"]["complete"])
+                self.assertEqual(export["rows"], [])
+                self.assertEqual(export["stamp"]["verification"]["failed_sessions"], 1)
+                self.assertEqual(
+                    export["stamp"]["verification"]["cancelled_sessions"], 2
+                )
+                votes = state["panels"][-1]["votes"]
+                self.assertEqual(votes[0]["provider_error"], expected)
+                self.assertEqual(state["progress"]["withheld"], len(votes) - 1)
+                self.assertGreater(len(votes), 1)
+                self.assertTrue(all(v["state"] == "cancelled" for v in votes[1:]))
+
     def test_providers_preflight(self):
         with patch.dict(
             os.environ, {"OPENAI_API_KEY": "mock-secret-never-output"}, clear=True

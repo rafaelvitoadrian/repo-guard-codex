@@ -35,9 +35,10 @@ def completeness(run):
         "panels": len(latest),
         "incomplete": bad,
         "failed_sessions": sum(
-            v["state"] in ("failed", "cancelled")
-            for p in run.get("panels", [])
-            for v in p["votes"]
+            v["state"] == "failed" for p in run.get("panels", []) for v in p["votes"]
+        ),
+        "cancelled_sessions": sum(
+            v["state"] == "cancelled" for p in run.get("panels", []) for v in p["votes"]
         ),
     }
 

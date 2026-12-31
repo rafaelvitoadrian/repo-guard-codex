@@ -117,7 +117,9 @@ def review(role, kind, data, args, notify):
             break
         widened = "extended" in data
         notify("expanded evidence")
-    if not all(sessions) or len(set(sessions)) != len(sessions):
+    if answer["state"] == "done" and (
+        not all(sessions) or len(set(sessions)) != len(sessions)
+    ):
         answer.update(
             state="failed",
             verdict="needs-review",

@@ -103,7 +103,7 @@ def export(folder, run):
     confirmed = list(verified(run))
     health = completeness(run)
     run["stamp"] = {
-        "plugin": "8.0.0-rc.2",
+        "plugin": "8.0.0-rc.3",
         "mode": run.get("mode", "metadata"),
         "effort": run["effort"],
         "change_effort": run.get("change_effort"),

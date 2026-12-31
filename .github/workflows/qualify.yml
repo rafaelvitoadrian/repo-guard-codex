@@ -32,7 +32,7 @@ jobs:
           import unittest
           suite = unittest.defaultTestLoader.discover("tests")
           result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if not result.wasSuccessful() or result.skipped or result.testsRun < 111:
+          if not result.wasSuccessful() or result.skipped or result.testsRun < 112:
               raise SystemExit("Candidate requires the complete regression suite")
           PY
           bash tests/action.sh
@@ -83,3 +83,19 @@ jobs:
         run: |
           python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py publishable-sarif "$RUNNER_TEMP/fixture" "$DIGEST" "$RUNNER_TEMP/fixture.sarif"
           python3 -I -c 'import json,sys; result=json.load(open(sys.argv[1])); assert result["version"]=="2.1.0" and len(result["runs"][0]["results"])==1' "$RUNNER_TEMP/fixture.sarif"
+  package:
+    needs: [offline, verify-transfer]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build, install and verify release archives
+        run: bash tests/qualification/package.sh "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: repo-guard-packages
+          path: ${{ runner.temp }}/release/
+          retention-days: 7
+          if-no-files-found: error

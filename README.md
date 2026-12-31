@@ -1,6 +1,6 @@
 # Repo Guard untuk Codex
 
-**Kandidat 8.0.0-rc.2** · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
+**Kandidat 8.0.0-rc.3** · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
 
 Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa laporan keamanan yang sudah tersedia, dan meninjau patch tanpa mengubah kode asli. Implementasi ini independen dan tidak terhubung dengan Claude Security. Repo Guard tidak berburu kerentanan baru secara otomatis.
 
@@ -9,6 +9,18 @@ Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa lapora
 - **GitHub Action** membandingkan laporan yang masuk ke Git, memberi ringkasan di halaman run, dan menyediakan artefak bila runner tersedia.
 
 [Alur v8](#alur-v8) · [38 sasaran dan batas v7](docs/V7.md) · [Prompt lengkap](#dari-laporan-sampai-patch) · [Integrasi cloud](#provider-tambahan-dan-oidc) · [Provider dan biaya](#provider-biaya-dan-isolasi) · [Persetujuan patch](#tes-regresi-dan-persetujuan-patch) · [Integrasi](#gate-code-scanning-dan-oidc)
+
+### Memakai CLI dan CI tanpa sesi model
+
+Simpan laporan JSON atau SARIF di folder `reports/` yang sudah masuk commit. Jalankan perintah berikut di root proyek dengan CLI terpasang. Git dan Python diperlukan. Jalur ini berjalan tanpa login Codex atau Claude.
+
+```bash
+repo-guard ci --head HEAD --reports-dir reports --require-reports --strict --fail-on high
+```
+
+Kode keluar `0` berarti tidak ada entri yang memblokir perubahan. Kode `2` berarti pemeriksaan tidak lengkap atau gagal, termasuk saat laporan wajib hilang. Kode `3` berarti kebijakan memblokir perubahan. CI harus menahan merge pada kedua kode nonnol. Laporan kosong yang valid tetap berbeda dari laporan yang hilang. Pemeriksaan ini mengandalkan cakupan dan severity laporan masukan.
+
+**Fitur model bersifat eksperimental.** Gunakan pratinjau sebelum memberi izin `--send`. Jika Codex menolak autentikasi, kuota atau akses dalam panel, Repo Guard menghentikan pengiriman antrean panel tersebut. Sesi yang berjalan bisa selesai. Lihat `stamp.verification` untuk membedakan sesi gagal dan dibatalkan. Jangan memakai panel yang belum lengkap untuk menyetujui patch. Di GitHub, biarkan `REPO_GUARD_AI` kosong atau `false` untuk menjalankan pemeriksaan lokal saja.
 
 ### Mencoba kandidat v8
 

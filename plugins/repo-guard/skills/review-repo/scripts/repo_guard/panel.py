@@ -82,6 +82,7 @@ def events(cmd, prompt, cwd, env, timeout, notify):
                     "turn.completed",
                     "item.completed",
                     "error",
+                    "turn.failed",
                 }:
                     lines.append(line)
             code = process.wait()
@@ -178,15 +179,40 @@ choose needs-review. Give one short sanitized rationale in Indonesian (one line)
         "verdict": "needs-review",
         "evidence": "No valid response",
     }
-    if "401 Unauthorized" in result.stderr or "sign in again" in result.stdout:
-        vote["evidence"] = "Codex authentication failed. Check codex login."
-    elif "429" in result.stderr or "usage limit" in result.stdout.lower():
-        vote["evidence"] = "Codex quota or rate limit reached"
-    elif any(
-        x in result.stderr or x in result.stdout
-        for x in ("403 Forbidden", "451 Unavailable", "no_biscuit_no_service")
-    ):
-        vote["evidence"] = "Codex service unavailable in this environment"
+    # Only trust process diagnostics and failure events, never model-authored text.
+    if result.returncode:
+        diagnostics = [result.stderr]
+        for line in result.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") in (
+                "error",
+                "turn.failed",
+            ):
+                diagnostics.append(line)
+        message = " ".join(diagnostics).lower()
+        for category, markers, reason in (
+            (
+                "auth",
+                ("401 unauthorized", "sign in again", "token could not be refreshed"),
+                "Codex authentication failed. Check codex login.",
+            ),
+            (
+                "quota",
+                ("429 too many requests", "usage limit", "rate limit reached"),
+                "Codex quota or rate limit reached",
+            ),
+            (
+                "access",
+                ("403 forbidden", "451 unavailable", "no_biscuit_no_service"),
+                "Codex service unavailable in this environment",
+            ),
+        ):
+            if any(marker in message for marker in markers):
+                vote.update(provider_error=category, evidence=reason)
+                break
     answer = None
     unexpected = False
     for line in result.stdout.splitlines():
@@ -270,7 +296,7 @@ def display(run):
                 total += u["input_tokens"] + u["output_tokens"]
             else:
                 missing += 1
-    label = str(total) if sum(len(p["votes"]) for p in panels) > missing else "?"
+    label = str(total) if total or not missing else "?"
     print(
         f"\nToken tercatat {label} · penggunaan belum tersedia untuk {missing} agen",
         flush=True,
@@ -723,6 +749,17 @@ def execute(args, run, work):
                         )
                 if v["state"] != "done" and not rc:
                     rc = 2
+                if v.get("provider_error") and pending:
+                    # Active requests may finish. Never submit the remaining queue.
+                    progress["withheld"] = len(pending)
+                    for queued, _, index in pending:
+                        queued["votes"][index].update(
+                            state="cancelled",
+                            verdict="needs-review",
+                            evidence="Not sent after provider failure",
+                            usage={"input_tokens": 0, "output_tokens": 0},
+                        )
+                    pending.clear()
                 p["timeline"].append([time.time(), v["actor"], v["state"]])
                 progress["completed"] += 1
             for p, _ in tasks:

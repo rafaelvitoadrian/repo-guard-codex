@@ -187,7 +187,7 @@ def parser():
         prog="repo-guard",
         description="Review supplied reports. Model calls require --send. PR and hosted commands use GitHub.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 8.0.0-rc.2")
+    p.add_argument("--version", action="version", version="Repo Guard 8.0.0-rc.3")
     subs = p.add_subparsers(dest="command")
     for name in ("receipt", "restore", "review-pr"):
         command = subs.add_parser(name)

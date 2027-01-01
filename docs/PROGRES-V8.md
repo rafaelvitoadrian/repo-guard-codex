@@ -11,8 +11,8 @@ Acuan tetap adalah [commit RC3](https://github.com/rafaelvitoadrian/repo-guard-c
 | 21 | `Alt+Shift+G` di dalam panel dan `Ctrl+G` di terminal. `dashboard --follow` dapat dibuka sebelum review pertama. | Pintasan lokal memerlukan fokus. Plugin tidak mengambil alih tombol sistem. |
 | 24 | Pemeriksaan inventaris terhadap dokumen terpilih mendeteksi konflik pemilik, batas, kontrol dan layanan tambahan. | Terbatas pada deklarasi yang tersedia. Tidak ada pencarian kerentanan otonom. |
 | 35 | Ringkasan ekspor lokal SARIF dan impor bila semua revisi cocok. | Label sumber berkas tidak membuktikan identitas. Hosted Claude Security memerlukan [konektor resmi organisasi](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-security#findings-from-hosted-claude-security). |
-| 34 | `providers --check codex --last-run latest` membedakan kegagalan, pembatalan dan respons di jurnal tanpa mencoba ulang. | Status login lokal belum membuktikan izin layanan. |
-| 47 | Skill terdeteksi aktif oleh Codex. Enam pilihan di panel dan perintah triase langsung di CLI teruji. | Pemilihan otomatis oleh model memerlukan sesi terautentikasi yang berhasil. |
+| 34 | `providers --check codex --last-run latest` membedakan kegagalan, pembatalan dan respons di jurnal tanpa mencoba ulang. | Token tercatat pada delapan sesi. Nama model aktual dan biaya tidak dilaporkan. |
+| 47 | Skill terdeteksi aktif oleh Codex. Enam pilihan di panel dan perintah triase langsung di CLI teruji. | Dua percakapan Codex memilih skill secara otomatis. |
 
 ## Cara membaca laporan berikutnya
 
@@ -26,12 +26,12 @@ python3 -IB tests/qualification/changes.py --since ../checklist-sebelumnya.csv -
 
 Tanpa `--since`, perbandingan dimulai dari RC3. Dengan `--since`, laporan hanya memuat perubahan status atau bukti. Pemeriksaan juga menolak penggantian kriteria atau hilangnya ID. Menjalankan perbandingan terhadap berkas yang identik tidak menghasilkan daftar pekerjaan ulang.
 
-## Kapan harus melanjutkan
+## Keputusan untuk v8.0.0
 
 - G03 selesai. Pemilik proyek menyetujui [ketujuh acuan](acuan-v8.csv). Tes T1–T7 lulus pada data sintetis.
-- G08 memerlukan sesi model nyata yang berhasil. Hentikan percobaan jika autentikasi ditolak. Tinjau anggaran sebelum menjalankan ulang.
+- G08 lulus untuk Codex. Lihat [hasil delapan sesi](RILIS-V8.md).
 - G09 hanya bisa dinilai dengan observasi kedua produk pada input dan revisi yang sama. Pemilik mengecualikan perbandingan ini dari keputusan rilis independen v8. Tidak ada klaim kesetaraan.
-- G10 tetap terbuka sampai bukti dan cakupan rilis stabil diputuskan. [Panduan validasi](VALIDASI-V8.md) menjelaskan cara merekam hasil.
+- G10 menetapkan rilis independen setelah tes akhir berhasil. [Panduan validasi](VALIDASI-V8.md) menjelaskan cara merekam hasil.
 
 ## Uji tanpa sesi model
 

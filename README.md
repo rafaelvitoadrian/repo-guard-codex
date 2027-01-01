@@ -1,6 +1,6 @@
 # Repo Guard untuk Codex
 
-**Kandidat 8.0.0-rc.4** · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
+**Repo Guard 8.0.0** · [Catatan rilis dan hasil uji](docs/RILIS-V8.md) · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
 
 Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa laporan keamanan yang sudah tersedia, dan meninjau patch tanpa mengubah kode asli. Implementasi ini independen dan tidak terhubung dengan Claude Security. Repo Guard tidak berburu kerentanan baru secara otomatis.
 
@@ -37,7 +37,7 @@ Kode keluar `0` berarti tidak ada entri yang memblokir perubahan. Kode `2` berar
 
 **Fitur model bersifat eksperimental.** Gunakan pratinjau sebelum memberi izin `--send`. Jika Codex menolak autentikasi, kuota atau akses dalam panel, Repo Guard menghentikan pengiriman antrean panel tersebut. Sesi yang berjalan bisa selesai. Lihat `stamp.verification` untuk membedakan sesi gagal dan dibatalkan. Jangan memakai panel yang belum lengkap untuk menyetujui patch. Di GitHub, biarkan `REPO_GUARD_AI` kosong atau `false` untuk menjalankan pemeriksaan lokal saja.
 
-### Mencoba kandidat v8
+### Mencoba v8
 
 Setelah [memasang CLI](docs/V8.md#instalasi-dan-migrasi-46-47), coba perintah ini di root proyek.
 
@@ -56,7 +56,7 @@ repo-guard usage
 
 ## 1. Install di Codex
 
-Gunakan Codex CLI yang mendukung `codex plugin`, Git, dan Python 3.9+. Pastikan Git di terminalmu sudah punya akses baca ke repo ini. Untuk menguji kandidat v8 dari ZIP, gunakan petunjuk instalasi lokal. Instalasi dari GitHub mengikuti versi yang ada di branch utama.
+Gunakan Codex CLI yang mendukung `codex plugin`, Git, dan Python 3.9+. Pastikan Git di terminalmu sudah punya akses baca ke repo ini. Untuk menguji v8 dari ZIP, gunakan petunjuk instalasi lokal. Instalasi dari GitHub mengikuti versi yang ada di branch utama.
 
 **Instalasi pertama**
 
@@ -70,7 +70,7 @@ codex plugin add repo-guard@rafael-tools
 ```bash
 codex plugin marketplace upgrade rafael-tools
 codex plugin add repo-guard@rafael-tools
-codex plugin list
+codex plugin list --marketplace rafael-tools
 ```
 
 Pastikan `repo-guard@rafael-tools` berstatus `installed, enabled` dan periksa nomor versinya. Jika marketplace kamu berasal dari folder lokal, perbarui folder itu dengan `git pull --ff-only` atau ekstrak ZIP terbaru, lalu jalankan kembali `codex plugin add repo-guard@rafael-tools`.
@@ -87,7 +87,7 @@ codex plugin add repo-guard@rafael-tools
 
 </details>
 
-Untuk memeriksa kandidat langsung dari root repo plugin tanpa menginstal, gunakan
+Untuk memeriksa versi ini langsung dari root repo plugin tanpa menginstal, gunakan
 
 ```bash
 python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py --version

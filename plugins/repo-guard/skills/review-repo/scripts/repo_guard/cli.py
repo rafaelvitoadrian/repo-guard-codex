@@ -211,6 +211,13 @@ def parser():
     )
     bind.add_argument("run", nargs="?", default="latest")
     bind.add_argument("--disconnect", action="store_true")
+    org = subs.add_parser("organization", help="Sinkronkan ringkasan ke dashboard privat")
+    org.add_argument("config")
+    org.add_argument("project")
+    action = org.add_mutually_exclusive_group(required=True)
+    action.add_argument("--sync", metavar="RUN")
+    action.add_argument("--expire", action="store_true")
+    action.add_argument("--purge", action="store_true")
     sources = subs.add_parser("deployment-sources", help="Kelola izin sumber deployment Git")
     change = sources.add_mutually_exclusive_group()
     change.add_argument("--approve", metavar="FILE")
@@ -620,6 +627,9 @@ def dispatch(p, args):
         from . import bridge
 
         return bridge.serve() if cmd == "mcp" else bridge.link(args)
+    if cmd == "organization":
+        from .organization import command
+        return command(args)
     if cmd == "deployment-sources":
         from .sources import manage
         if not lifecycle.inside():

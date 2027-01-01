@@ -40,7 +40,7 @@ def main(folder):
         bundle.extractall(src)
     check(codex, "plugin", "marketplace", "add", src)
     saved = None
-    for step, version in enumerate(("8.0.0", VERSION, "8.0.0")):
+    for step, version in enumerate(("8.0.0", VERSION, "8.0.0", VERSION)):
         if step == 1:
             src.rename(folder / "previous")
             for part in (".agents", "plugins"):
@@ -48,6 +48,12 @@ def main(folder):
         if step == 2:
             src.rename(folder / "candidate")
             (folder / "previous").rename(src)
+        if step == 3:
+            home = folder / "clean"
+            home.mkdir()
+            env["CODEX_HOME"] = str(home)
+            (folder / "candidate").rename(folder / "clean-src")
+            check(codex, "plugin", "marketplace", "add", folder / "clean-src")
         check(codex, "plugin", "add", "repo-guard@rafael-tools")
         plugin, = json.loads(check(codex, "plugin", "list", "--json"))["installed"]
         assert plugin["enabled"] and plugin["installed"] and plugin["version"] == version, plugin

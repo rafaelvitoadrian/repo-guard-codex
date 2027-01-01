@@ -8,6 +8,7 @@ from collections import Counter
 from html import escape
 from pathlib import Path
 
+from . import __version__
 from .metadata import redact, sarif
 
 
@@ -103,7 +104,7 @@ def export(folder, run):
     confirmed = list(verified(run))
     health = completeness(run)
     run["stamp"] = {
-        "plugin": "8.0.0-rc.3",
+        "plugin": __version__,
         "mode": run.get("mode", "metadata"),
         "effort": run["effort"],
         "change_effort": run.get("change_effort"),

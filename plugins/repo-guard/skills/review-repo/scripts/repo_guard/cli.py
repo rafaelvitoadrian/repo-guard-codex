@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import evidence, operations, proposals, runs
+from . import __version__, evidence, operations, proposals, runs
 from .broker import PROVIDERS
 from .ci import ci
 from .inputs import delta
@@ -187,7 +187,7 @@ def parser():
         prog="repo-guard",
         description="Review supplied reports. Model calls require --send. PR and hosted commands use GitHub.",
     )
-    p.add_argument("--version", action="version", version="Repo Guard 8.0.0-rc.3")
+    p.add_argument("--version", action="version", version=f"Repo Guard {__version__}")
     subs = p.add_subparsers(dest="command")
     for name in ("receipt", "restore", "review-pr"):
         command = subs.add_parser(name)
@@ -204,7 +204,22 @@ def parser():
                 action="store_true",
                 help="Label simulated reviewers in a synthetic test PR",
             )
-    subs.add_parser("controls").add_argument("inventory")
+    subs.add_parser("mcp", help="Local panel server over standard input/output")
+    bind = subs.add_parser(
+        "link-panel",
+        help="Share only counts for one selected local review with the panel",
+    )
+    bind.add_argument("run", nargs="?", default="latest")
+    bind.add_argument("--disconnect", action="store_true")
+    controls = subs.add_parser("controls")
+    controls.add_argument("inventory")
+    controls.add_argument(
+        "--evidence",
+        action="append",
+        default=[],
+        help="Compare with explicitly selected JSON declarations",
+    )
+    controls.add_argument("--strict", action="store_true")
     subs.add_parser("preferences").add_argument("--set", action="append")
     sarif = subs.add_parser("publishable-sarif")
     sarif.add_argument("folder")
@@ -213,7 +228,13 @@ def parser():
     sarif.add_argument("--panel", action="store_true")
     subs.add_parser("start").add_argument("request", nargs="*", metavar="MODE")
     subs.add_parser("usage")
-    subs.add_parser("providers").add_argument(
+    providers = subs.add_parser("providers")
+    providers.add_argument(
+        "--last-run",
+        metavar="RUN",
+        help="Show recorded provider outcomes from an explicit journal without retrying",
+    )
+    providers.add_argument(
         "--check",
         choices=PROVIDERS,
         help="Check local prerequisites without sending a model request",
@@ -390,6 +411,11 @@ def parser():
     dash.add_argument("--icons", action="store_true")
     dash.add_argument("--theme", choices=("auto", "light", "dark"), default="auto")
     dash.add_argument("--reduced-motion", action="store_true")
+    dash.add_argument(
+        "--follow",
+        action="store_true",
+        help="Wait for the first review and follow the latest local journal",
+    )
     dash.add_argument("--menu", action="store_true", help="open classic review menu")
     subs.add_parser("history", help="list local runs")
     new = subs.add_parser("review", help="import existing SARIF/JSON reports")
@@ -437,6 +463,11 @@ def parser():
     sub = subs.add_parser("hosted", help="read GitHub Code Scanning alerts via gh")
     mode = sub.add_mutually_exclusive_group()
     mode.add_argument("--status", action="store_true")
+    mode.add_argument(
+        "--sarif",
+        metavar="FILE",
+        help="Read a local SARIF export without contacting GitHub",
+    )
     mode.add_argument("--alert", type=int)
     mode.add_argument("--onboard", action="store_true")
     sub.add_argument("--latest-commit")
@@ -566,8 +597,14 @@ def dispatch(p, args):
     cmd = args.command
     from . import lifecycle
 
+    if cmd in ("link-panel", "mcp"):
+        from . import bridge
+
+        return bridge.serve() if cmd == "mcp" else bridge.link(args)
     if cmd == "controls":
-        return lifecycle.controls(args.inventory)
+        from .declarations import compare
+
+        return compare(args.inventory, args.evidence, args.strict)
     if cmd == "preferences":
         return lifecycle.preferences(args)
     if cmd == "remind" and not lifecycle.preferences(args):
@@ -647,11 +684,21 @@ def dispatch(p, args):
     if not cmd and not sys.stdin.isatty():
         p.print_help()
     elif cmd in (None, "dashboard"):
+        follow = getattr(args, "follow", False)
+        if follow and (
+            args.menu
+            or args.run != "latest"
+            or not sys.stdout.isatty()
+            or not sys.stdin.isatty()
+        ):
+            raise ValueError(
+                "Use dashboard --follow with a terminal, without --menu or a fixed run ID"
+            )
         if (
             sys.stdout.isatty()
             and sys.stdin.isatty()
             and not getattr(args, "menu", False)
-            and runs.entries()
+            and (follow or runs.entries())
         ):
             fullscreen(getattr(args, "run", "latest"), args)
         else:

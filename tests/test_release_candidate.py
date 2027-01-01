@@ -115,6 +115,10 @@ class CandidateTests(unittest.TestCase):
                 self.assertEqual(state["progress"]["withheld"], len(votes) - 1)
                 self.assertGreater(len(votes), 1)
                 self.assertTrue(all(v["state"] == "cancelled" for v in votes[1:]))
+                metrics = capabilities.metrics(state["panels"][-1])
+                self.assertEqual(metrics["provider_errors"], [expected])
+                self.assertEqual(metrics["failed_responses"], 1)
+                self.assertEqual(metrics["cancelled_before_submission"], 2)
 
     def test_providers_preflight(self):
         with patch.dict(

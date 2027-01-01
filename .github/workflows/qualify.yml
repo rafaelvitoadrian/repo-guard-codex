@@ -32,9 +32,11 @@ jobs:
           import unittest
           suite = unittest.defaultTestLoader.discover("tests")
           result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if not result.wasSuccessful() or result.skipped or result.testsRun < 112:
+          if not result.wasSuccessful() or result.skipped or result.testsRun < 120:
               raise SystemExit("Candidate requires the complete regression suite")
           PY
+          python3 -IB tests/qualification/changes.py
+          test "$(python3 -IB tests/qualification/changes.py --since docs/checklist-v8.csv)" = "Tidak ada perubahan."
           bash tests/action.sh
           bash tests/isolation.sh
   fixture:

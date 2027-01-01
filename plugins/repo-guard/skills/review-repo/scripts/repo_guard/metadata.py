@@ -6,6 +6,7 @@ from collections import defaultdict
 from html import escape
 from urllib.parse import quote
 
+from . import __version__
 from .inputs import blob, clean, digest, local, tree
 
 SECRET = re.compile(
@@ -243,7 +244,7 @@ def sarif(run):
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [
             {
-                "tool": {"driver": {"name": "Repo Guard", "version": "8.0.0-rc.3"}},
+                "tool": {"driver": {"name": "Repo Guard", "version": __version__}},
                 "results": results,
             }
         ],

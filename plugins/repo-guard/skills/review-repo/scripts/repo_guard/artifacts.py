@@ -1,5 +1,6 @@
 """Public, sanitized triage, deployment, coverage and decision artifacts."""
 
+from . import __version__
 from .inputs import digest
 
 
@@ -151,7 +152,7 @@ def extra_reports(folder, run, write, save, md):
         notes.append(md(patch["reason"]))
     write(folder / "PATCH_STATUS.md", "\n".join(notes) + "\n")
     receipt = {
-        "version": "8.0.0-rc.3",
+        "version": __version__,
         "run": run["id"],
         "revision": run["rev"],
         "base": run.get("base"),

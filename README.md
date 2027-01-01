@@ -1,14 +1,29 @@
 # Repo Guard untuk Codex
 
-**Kandidat 8.0.0-rc.3** · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
+**Kandidat 8.0.0-rc.4** · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
 
 Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa laporan keamanan yang sudah tersedia, dan meninjau patch tanpa mengubah kode asli. Implementasi ini independen dan tidak terhubung dengan Claude Security. Repo Guard tidak berburu kerentanan baru secara otomatis.
 
 - **Plugin Codex** memandu review desain, koordinasi agen bila tersedia, verifikasi bukti, usulan perbaikan dan pengujian. Sesi ini memakai kuota Codex.
-- **CLI Python** mengimpor laporan, memeriksa lokasi di Git, menyimpan riwayat, membandingkan hasil dan memvalidasi patch. Perintah `triage`, `panel`, `batch`, `reverify`, `ci-review`, `private-export` dan `draft` memanggil model ketika memakai `--send`. Perintah `pr`, `hosted`, `review-pr --publish` dan `suggest-pr` mengakses GitHub.
+- **CLI Python** mengimpor laporan, memeriksa lokasi di Git, menyimpan riwayat, membandingkan hasil dan memvalidasi patch. Perintah `triage`, `panel`, `batch`, `reverify`, `ci-review`, `private-export` dan `draft` memanggil model ketika memakai `--send`. Perintah `pr`, `hosted` tanpa `--sarif`, `review-pr --publish` dan `suggest-pr` memakai GitHub sesuai operasi.
 - **GitHub Action** membandingkan laporan yang masuk ke Git, memberi ringkasan di halaman run, dan menyediakan artefak bila runner tersedia.
 
 [Alur v8](#alur-v8) · [38 sasaran dan batas v7](docs/V7.md) · [Prompt lengkap](#dari-laporan-sampai-patch) · [Integrasi cloud](#provider-tambahan-dan-oidc) · [Provider dan biaya](#provider-biaya-dan-isolasi) · [Persetujuan patch](#tes-regresi-dan-persetujuan-patch) · [Integrasi](#gate-code-scanning-dan-oidc)
+
+### Panel percakapan dan pengaturan
+
+Setelah memasang plugin dan [CLI](docs/V8.md#instalasi-dan-migrasi-46-47) dari versi yang sama, buka terminal di proyek. Untuk menghubungkan satu review lokal yang telah kamu pilih, gunakan
+
+```bash
+repo-guard triage reports
+repo-guard link-panel latest
+```
+
+Buka **Repo Guard** di pemilih panel pada klien dengan dukungan [MCP Extensions](https://developers.openai.com/plugins/build/extensions). Satu tautan berlaku untuk semua tab dalam akun lokal yang sama. Panel menampilkan hitungan dari jurnal terpilih dan memperbaruinya setiap tiga detik saat terlihat. `Alt+Shift+G` meringkas atau membuka kembali saat fokus di panel. **Setelan** menyimpan tema, ASCII terminal, pengurangan animasi dan pengingat. Jalankan `repo-guard link-panel --disconnect` untuk memutus tautan. Baca [cakupan data dan pengujian](docs/V8.md#panel-percakapan).
+
+Jika panel belum muncul di klienmu, jalankan `repo-guard dashboard --follow` di terminal proyek. Layar akan menunggu jurnal pertama dan mengikuti review terbaru. `Ctrl+G` menyembunyikan isi atau menampilkannya lagi, `q` keluar. Tidak ada sesi model yang dimulai oleh kedua tampilan.
+
+[Lihat perubahan dari RC3 dan batas yang masih ada](docs/PROGRES-V8.md).
 
 ### Memakai CLI dan CI tanpa sesi model
 
@@ -529,7 +544,7 @@ repo-guard hosted --latest-commit HEAD --import-report
 repo-guard suggest-pr ID_RUN_PATCH 42
 ```
 
-`hosted` menggunakan `gh` dengan izin baca GitHub Code Scanning. Impor mencocokkan SHA dari instance terbaru tiap alert terbuka dan membuat run baru. Contoh `suggest-pr` berdiri sendiri. Gunakan ID run patch yang sudah diterima saat memanggil `suggest-pr` jika `latest` berubah.
+`hosted --sarif FILE` hanya membaca ekspor lokal. Mode GitHub dari `hosted` menggunakan `gh` dengan izin baca GitHub Code Scanning. Impor mencocokkan SHA dari instance terbaru tiap alert terbuka dan membuat run baru. Contoh `suggest-pr` berdiri sendiri. Gunakan ID run patch yang sudah diterima saat memanggil `suggest-pr` jika `latest` berubah.
 
 `suggest-pr` membuat pratinjau GitHub suggestion untuk patch yang sudah diterima pada HEAD PR yang sama. Penggantian satu atau beberapa baris harus berada sepenuhnya dalam diff PR. Batasnya 20 saran. Tinjau ringkasan untuk blok yang tidak dapat ditampilkan. Tinjau privasi isinya. Tambahkan `--publish` hanya untuk benar-benar mengirim review. Tidak ada perubahan yang diterapkan otomatis.
 

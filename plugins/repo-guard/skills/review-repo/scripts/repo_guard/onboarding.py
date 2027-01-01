@@ -15,6 +15,14 @@ MODES = (
 def plan(request, available, has_reports):
     value = " ".join(request.casefold().split()).strip(" .!")
     value = re.sub(r"^(?:(?:jalankan|buka|run) )?repo guard\b", "", value).strip(" ,.-")
+    if value in (
+        "triase laporan di reports/",
+        "triase laporan di reports/ secara lokal",
+        "triase laporan di reports/ secara lokal. jangan gunakan --send",
+        "triage reports",
+        "triage reports/",
+    ):
+        value = "triase laporan"
     if value in ("menu", "tampilkan menu", "dan tampilkan menu"):
         value = ""
     choice = next(

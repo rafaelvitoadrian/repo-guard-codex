@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "repo-guard": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["-IB", "${PLUGIN_ROOT}/skills/review-repo/scripts/guard.py", "mcp"]
+    }
+  }
+}

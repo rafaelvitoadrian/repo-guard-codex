@@ -765,7 +765,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tok
         self.cli("hosted", "--latest-commit", "HEAD", "--import-report", env=env)
         self.assertEqual(self.row()["severity"], "medium")
         self.cli("install-cli", "--bin-dir", self.repo / "bin")
-        self.assertIn("8.0.0-rc.3", self.proc(self.repo / "bin/repo-guard", "--version"))
+        self.assertIn("8.0.0-rc.4", self.proc(self.repo / "bin/repo-guard", "--version"))
         self.assertIn("git OK", self.cli("doctor"))
 
     def test_5_suggest_pr(self):

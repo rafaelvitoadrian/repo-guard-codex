@@ -1,4 +1,4 @@
-# Validasi Repo Guard 8.0.0-rc.3
+# Validasi Repo Guard 8.0.0-rc.4
 
 Tujuan uji ini adalah mengukur triase atas **satu laporan sintetis yang sudah tersedia**. Gunakan dua checkout bersih dan akun resmi masing-masing produk. Jangan bagikan API key, token login, file `.env`, folder `.git`, log mentah atau percakapan privat. Simpan observasi di luar repo.
 

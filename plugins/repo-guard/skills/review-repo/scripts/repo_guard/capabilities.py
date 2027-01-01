@@ -132,5 +132,16 @@ def metrics(panel):
         "result": panel.get("result"),
         "estimated_usd": panel.get("estimated_usd"),
         "billing": "not measured",
+        "provider_errors": sorted(
+            {
+                v["provider_error"]
+                for v in votes
+                if v.get("provider_error") in ("auth", "access", "quota")
+            }
+        ),
+        "cancelled_before_submission": sum(
+            v.get("state") == "cancelled" for v in votes
+        ),
+        "failed_responses": sum(v.get("state") == "failed" for v in votes),
         "successful_responses": sum(v.get("state") == "done" for v in votes),
     }

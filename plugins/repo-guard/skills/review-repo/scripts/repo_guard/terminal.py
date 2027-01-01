@@ -152,8 +152,40 @@ def fullscreen(key, options=None):
         index = pos = 0
         revision = selected = None
         paths = {}
+        hidden = False
+        previous = None
         while True:
-            run = runs.read(key, False)
+            follow = getattr(options, "follow", False)
+            if hidden or (follow and not runs.entries()):
+                screen.erase()
+                height, width = screen.getmaxyx()
+                label = (
+                    "Panel hidden | Ctrl+G restore | q quit"
+                    if hidden
+                    else "Waiting for a local review | Ctrl+G hide | q quit"
+                )
+                if height and width > 1:
+                    screen.addnstr(0, 0, label, width - 1)
+                screen.refresh()
+                ch = screen.getch()
+                if ch in (ord("q"), ord("Q")):
+                    break
+                if ch == 7:
+                    hidden = not hidden
+                continue
+            try:
+                run = runs.read(key, False)
+            except FileNotFoundError:
+                if not follow:
+                    raise
+                time.sleep(0.25)
+                continue
+            if run["id"] != previous:
+                pos = 0
+                detail = help_open = False
+                selected = revision = None
+                paths = {}
+                previous = run["id"]
             if index == 1 and run["rev"] != revision and run["rev"] != "unavailable":
                 paths = {}
                 revision = run["rev"]
@@ -228,11 +260,14 @@ def fullscreen(key, options=None):
                     ]
                 ):
                     put(2 + n, " " + line)
-                put(height - 1, " Tab · j/k · q · resize for details", curses.A_REVERSE)
+                put(height - 1, " Tab · j/k · Ctrl+G · q", curses.A_REVERSE)
                 screen.refresh()
                 ch = screen.getch()
                 if ch in (ord("q"), ord("Q")):
                     break
+                if ch == 7:
+                    hidden = True
+                    continue
                 if ch in (9, curses.KEY_RIGHT, ord("l")):
                     index, pos, selected = (index + 1) % len(pages), 0, None
                 if ch in (ord("j"), curses.KEY_DOWN):
@@ -288,7 +323,7 @@ def fullscreen(key, options=None):
                     "Esc   back",
                     "p pause · r resume · x cancel queued work",
                     "Bars = file count, # = size, active = assigned context",
-                    "q quit",
+                    "Ctrl+G hide or restore · q quit",
                 ]
             side = width >= 110 and not detail
             split = int(width * 0.57) if side else width
@@ -328,13 +363,16 @@ def fullscreen(key, options=None):
                         pass
             put(
                 height - 1,
-                f" {pos + 1}/{len(lines)}   ← → Tab  •  ↑ ↓ j k  •  Enter folder  •  Esc back  •  q quit",
+                f" {pos + 1}/{len(lines)}   ← → Tab  •  ↑ ↓ j k  •  Enter folder  •  Esc back  •  Ctrl+G hide  •  q quit",
                 curses.A_BOLD,
             )
             screen.refresh()
             ch = screen.getch()
             if ch in (ord("q"), ord("Q")):
                 break
+            if ch == 7:
+                hidden = True
+                continue
             if ch in (curses.KEY_LEFT, curses.KEY_RIGHT, 9, ord("h"), ord("l")):
                 index = (
                     index + (-1 if ch in (curses.KEY_LEFT, ord("h")) else 1)

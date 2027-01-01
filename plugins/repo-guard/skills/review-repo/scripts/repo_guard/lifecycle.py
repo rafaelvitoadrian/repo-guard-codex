@@ -309,6 +309,19 @@ def launcher(args):
         from .capabilities import matrix
 
         report = matrix(args.check)
+        if args.last_run:
+            if not args.check:
+                raise ValueError("Choose --check PROVIDER with --last-run")
+            details = stats(runs.read(args.last_run, False))
+            panels = [p for p in details["model_panels"] if p["provider"] == args.check]
+            report[args.check]["journal"] = {
+                "run": details["id"],
+                "panels": panels,
+                "evidence": "recorded responses only"
+                if panels
+                else "no recorded panel for this provider",
+                "live_probe": False,
+            }
         print(json.dumps(report, indent=2))
         if args.check and report[args.check]["missing"]:
             return 2
@@ -395,42 +408,6 @@ def test_plan(run):
     )
 
 
-def controls(path):
-    """Compare an explicit service inventory against its supplied control checklist."""
-    doc = json.loads(local(path))
-    expected = doc["required_controls"]
-    services = doc["services"]
-    if (
-        not isinstance(expected, list)
-        or not all(isinstance(x, str) for x in expected)
-        or not expected
-        or not isinstance(services, list)
-        or not services
-        or redact(doc) != doc
-    ):
-        raise ValueError(
-            "Expected nonempty declared services and controls without secrets"
-        )
-    from .inputs import clean
-
-    result = []
-    for item in services:
-        declared = item.get("controls", [])
-        if not isinstance(declared, list) or not all(
-            isinstance(x, str) for x in declared
-        ):
-            raise ValueError("Expected control names")
-        result.append(
-            {
-                "service": clean(item["name"]),
-                "owner": clean(item.get("owner", "unknown")),
-                "boundary": clean(item.get("boundary", "unknown")),
-                "not_documented": sorted(set(expected) - set(declared)),
-            }
-        )
-    print(json.dumps({"basis": "declarations only", "services": result}, indent=2))
-
-
 def preferences(args):
     """Use only an account-level display file. It cannot grant access to data or a model."""
     path = Path.home() / ".config" / "repo-guard" / "display.json"
@@ -455,6 +432,8 @@ def preferences(args):
                 "Check display preferences in ~/.config/repo-guard/display.json"
             )
         defaults.update(data)
+    if args.command == "read_display":
+        return defaults
     if args.command == "preferences":
         from .reports import save
 
@@ -486,6 +465,8 @@ def preferences(args):
                     )
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             save(path, defaults)
+        if getattr(args, "return_settings", False):
+            return defaults
         print(json.dumps(defaults))
     elif args.command == "remind":
         return defaults["reminders"]

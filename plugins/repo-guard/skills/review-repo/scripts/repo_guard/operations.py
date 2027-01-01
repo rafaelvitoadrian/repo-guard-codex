@@ -97,6 +97,8 @@ def session(args):
 
 def hosted(args):
     """Read only open GitHub Code Scanning metadata for this repo."""
+    if getattr(args, "sarif", None):
+        return exported_findings(args)
     if args.onboard:
         print(
             "GitHub → Settings → Advanced Security → Code scanning → Set up. Enable CodeQL or upload results.sarif. Grant read access to security events, then use repo-guard hosted --status."
@@ -164,3 +166,66 @@ def hosted(args):
             save(data, entries)
             runs.start([data], target, None, "deep")
     print(len(entries), "open alerts")
+
+
+def exported_findings(args):
+    """Provide an offline summary, or import a revision-matched SARIF snapshot."""
+    import re
+    from collections import Counter
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    from .inputs import clean, digest, local, parse
+
+    raw = local(args.sarif)
+    doc = json.loads(raw)
+    if (
+        doc.get("version") != "2.1.0"
+        or not isinstance(doc.get("runs"), list)
+        or not doc["runs"]
+    ):
+        raise ValueError("Expected a SARIF 2.1.0 export")
+    rows = parse(raw, "snapshot")
+    target = commit(args.latest_commit) if args.latest_commit else None
+    if args.import_report and not target:
+        raise ValueError("Choose --latest-commit for a revision-bound import")
+    tools = set()
+    for item in doc["runs"]:
+        tools.add(redact(clean(item["tool"]["driver"]["name"])))
+        if target:
+            refs = item.get("versionControlProvenance")
+            if (
+                not isinstance(refs, list)
+                or not refs
+                or any(
+                    not isinstance(ref, dict)
+                    or not isinstance(ref.get("revisionId"), str)
+                    or not re.fullmatch(
+                        r"[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64}", ref["revisionId"]
+                    )
+                    or ref["revisionId"].lower() != target
+                    for ref in refs
+                )
+            ):
+                raise ValueError(
+                    "All SARIF runs must declare the selected full revision"
+                )
+    summary = {
+        "source": "local-sarif",
+        "authenticated": False,
+        "reported_tools": sorted(tools),
+        "revision_matched": target,
+        "sha256": digest(raw),
+        "entries": len(rows),
+        "severity": dict(Counter(row["severity"] for row in rows)),
+    }
+    if args.import_report:
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(StringIO()):
+            snapshot = Path(td) / "snapshot.sarif"
+            snapshot.write_bytes(raw)
+            run = runs.start([snapshot], target, None, "deep")
+            with runs.writer(run["id"]):
+                run["source_snapshot"] = dict(summary)
+                runs.checkpoint(run)
+            summary["run"] = run["id"]
+    print(json.dumps(summary, indent=2))

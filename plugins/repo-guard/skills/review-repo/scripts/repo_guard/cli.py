@@ -392,6 +392,24 @@ def parser():
         cmd.add_argument(
             "--output-rate", type=float, help="USD per million output tokens"
         )
+    for cmd in (team, bulk, repeat, triage, review_ci):
+        cmd.add_argument(
+            "--fast",
+            action="store_true",
+            help="Priority Processing dengan tarif premium",
+        )
+        cmd.add_argument(
+            "--fallback",
+            action="append",
+            metavar="PENYEDIA:MODEL",
+            default=[],
+            help="Izinkan satu model cadangan per opsi, maksimal dua pada penyedia yang sama",
+        )
+        cmd.add_argument(
+            "--budget-usd",
+            type=float,
+            help="Batas penerimaan USD berdasarkan tarif maksimum",
+        )
     reg = subs.add_parser(
         "regress", help="execute trusted tests in disposable checkouts"
     )
@@ -655,6 +673,18 @@ def dispatch(p, args):
         or getattr(args, "send", False)
     ):
         lifecycle.preferences(args)
+    if (
+        getattr(args, "fast", False)
+        or getattr(args, "fallback", None)
+        or getattr(args, "budget_usd", None) is not None
+    ):
+        from .broker import configure
+
+        configure(args)
+        if getattr(args, "privacy_output", None):
+            raise ValueError(
+                "Jalankan private-export secara terpisah dari panel dengan kebijakan biaya"
+            )
     if cmd == "publishable-sarif":
         from .delivery import checked_sarif
 

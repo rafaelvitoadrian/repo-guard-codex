@@ -160,6 +160,9 @@ def review(args, run, target, diff, items, context, result, ledger):
         "test": result,
         "timeline": [],
     }
+    if args.input_rate is not None:
+        p["rates"] = [args.input_rate, args.output_rate]
+    broker.account(p)
     return p
 
 

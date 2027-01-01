@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import cloud
 from .inputs import digest
+from .model_policy import Rejected, routes, total
 
 PROVIDERS = (
     "codex",
@@ -34,7 +35,17 @@ def configure(args):
         raise ValueError(
             "Reasoning effort requires Codex or OpenAI-compatible deployment"
         )
-    if args.provider == "bedrock":
+    from .metadata import redact
+
+    if args.model and redact(args.model) != args.model:
+        raise ValueError("Nama model tidak aman")
+    if args.provider == "gateway":
+        if not re.fullmatch(
+            r"(?:[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}/)?[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}",
+            args.model or "",
+        ):
+            raise ValueError("Nama model gateway tidak valid")
+    elif args.provider == "bedrock":
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.:-]{0,179}", args.model or ""):
             raise ValueError("Expected a Bedrock model ID")
     elif (args.provider != "codex" or args.model is not None) and not re.fullmatch(
@@ -56,6 +67,7 @@ def configure(args):
         x is not None and math.isfinite(x) and 0 <= x <= 1e6 for x in rates
     ):
         raise ValueError("Supply both rates in USD per million tokens")
+    routes(args)
 
 
 def token_count(vote):
@@ -69,6 +81,12 @@ def reserve(args, run, data, count=3):
     # Admission estimate only. Codex has its own session overhead and output policy.
     estimate = count * (len(json.dumps(data).encode()) + 1024 + args.max_output)
     usage = [token_count(v) for p in run.get("panels", []) for v in p["votes"]]
+    usage.extend(
+        v.get("unconfirmed_reservation", 0)
+        for p in run.get("panels", [])
+        for v in p["votes"]
+        if not v.get("reused")
+    )
     usage.extend(token_count(p) for p in run.get("privacy_checks", []))
     usage.extend(
         token_count(a)
@@ -83,16 +101,23 @@ def reserve(args, run, data, count=3):
 
 
 def account(panel):
-    if panel.get("rates") and all(token_count(v) is not None for v in panel["votes"]):
+    panel["actual_usd"] = total(panel["votes"], "actual_usd")
+    if panel.get("rates"):
         a, b = panel["rates"]
-        panel["estimated_usd"] = round(
-            sum(
-                a * v["usage"]["input_tokens"] + b * v["usage"]["output_tokens"]
-                for v in panel["votes"]
-            )
-            / 1_000_000,
-            8,
-        )
+        for vote in panel["votes"]:
+            if (
+                token_count(vote) is None
+                or vote.get("reused")
+                or vote.get("state") == "cancelled"
+            ):
+                continue
+            u = vote["usage"]
+            vote["estimated_usd"] = (
+                a * u["input_tokens"] + b * u["output_tokens"]
+            ) / 1e6
+        estimate = total(panel["votes"], "estimated_usd")
+        if estimate is not None:
+            panel["estimated_usd"] = estimate
 
 
 def exchange(provider, model, body, timeout):
@@ -164,7 +189,7 @@ def exchange(provider, model, body, timeout):
         conn.request("POST", endpoint, json.dumps(body), headers)
         response = conn.getresponse()
         if response.status != 200:
-            raise ValueError("Provider request failed")
+            raise Rejected(response.status)
         raw = response.read(1_048_577)
         if len(raw) > 1_048_576:
             raise ValueError("Response too large")
@@ -222,12 +247,24 @@ def transform(operation, payload, isolated):
     return json.loads(out)
 
 
+def is_openrouter(args):
+    if args.provider != "gateway":
+        return False
+    if hasattr(args, "openrouter"):
+        return args.openrouter
+    return (
+        os.environ.get("REPO_GUARD_GATEWAY", "").rstrip("/")
+        == "https://openrouter.ai/api/v1"
+    )
+
+
 def api_vote(args, role, prompt, options, notify):
     spec = {
         "model": args.model,
         "provider": args.provider,
         "options": options,
         "limit": args.max_output,
+        "fast": getattr(args, "fast", False),
         "reasoning": getattr(args, "reasoning", None),
     }
     notify("preparing")
@@ -247,6 +284,8 @@ def api_vote(args, role, prompt, options, notify):
         "state": "done",
         "session": digest(clean(v["id"]).encode())[:16],
         "usage": v["usage"],
+        "actual_mode": v["actual_mode"],
+        "actual_usd": v["cost"] if is_openrouter(args) else None,
         "reported_model": reported_model(v.get("reported_model")),
         "evidence": redact(clean(v["evidence"], 24000 if role == "author" else 1024)),
         "verdict": v["verdict"],

@@ -113,6 +113,7 @@ def launch(args):
             base=base,
             sealed=False,
             sealed_child=True,
+            openrouter=broker.is_openrouter(args),
             memory_mib=None,
             isolated=False,
             fresh=True,
@@ -165,6 +166,8 @@ def launch(args):
                         or requests > 500
                         or not isinstance(body, dict)
                         or "tools" in body
+                        or body.get("service_tier")
+                        != ("priority" if getattr(args, "fast", False) else None)
                         or body.get("model", args.model) != args.model
                         or body.get("max_tokens", body.get("max_completion_tokens"))
                         != args.max_output

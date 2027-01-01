@@ -172,10 +172,14 @@ def privacy(args):
     ):
         raise ValueError("Invalid privacy decision")
     walk(doc, {texts[i] for i in ids})
+    from .model_policy import expense
+
     doc["privacy"] = {
         "session": vote["session"],
         "masked": len(set(ids)),
         "usage": vote.get("usage"),
+        "actual_usd": vote.get("actual_usd"),
+        "estimated_usd": expense(args, vote.get("usage")),
     }
     path.mkdir(parents=True, mode=0o700)
     export(path, doc)

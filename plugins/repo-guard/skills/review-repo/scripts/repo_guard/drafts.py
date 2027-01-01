@@ -115,8 +115,12 @@ def request(run, args, row, files, feedback, attempt, ledger=None):
         )
     except Exception as exc:
         raise ValueError("Draft provider unavailable") from exc
+    from .model_policy import expense
+
     attempt.update(
         usage=vote.get("usage"),
+        actual_usd=vote.get("actual_usd"),
+        estimated_usd=expense(args, vote.get("usage")),
         session=vote.get("session"),
         model=args.model,
         provider=args.provider,

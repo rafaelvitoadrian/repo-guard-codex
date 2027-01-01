@@ -8,6 +8,7 @@ import subprocess
 
 from .broker import PROVIDERS
 from .metadata import redact
+from .model_policy import PRIORITY
 
 # Adapter requirements. Local presence is distinct from remote authorization.
 SOURCES = {
@@ -35,7 +36,10 @@ SOURCES = {
 def reported_model(raw):
     if (
         isinstance(raw, str)
-        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,179}", raw)
+        and re.fullmatch(
+            r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,59}/)?[A-Za-z0-9][A-Za-z0-9._:-]{0,179}",
+            raw,
+        )
         and redact(raw) == raw
     ):
         return raw
@@ -105,7 +109,14 @@ def matrix(check=None):
             else [],
             "needs_model": name != "codex",
             "api_isolation": name != "codex",
-            "fast_mode": False,
+            "fast_mode": False,  # Tidak aktif secara bawaan
+            "fast_models": list(PRIORITY.get(name, ())),
+            "fast_pricing": "Tarif premium, butuh tarif maksimum"
+            if name in PRIORITY
+            else None,
+            "fallback": "same provider only"
+            if name in ("openai", "anthropic")
+            else None,
             "auth_method": "API key or federation" if name == "anthropic" else auth,
             "workflow": workflow,
             "pricing": "optional estimates via --input-rate and --output-rate",
@@ -131,12 +142,34 @@ def metrics(panel):
         "duration_seconds": duration,
         "result": panel.get("result"),
         "estimated_usd": panel.get("estimated_usd"),
-        "billing": "not measured",
+        "requested_mode": panel.get("requested_mode", "auto"),
+        "reported_modes": sorted(
+            {
+                a["actual_mode"]
+                for v in votes
+                for a in v.get("requests", [])
+                if a.get("actual_mode")
+            }
+        ),
+        "actual_usd": panel.get("actual_usd"),
+        "billing": "OpenRouter usage.cost"
+        if panel.get("actual_usd") is not None
+        else "not measured",
+        "requests": [a for v in votes for a in v.get("requests", [])],
         "provider_errors": sorted(
             {
                 v["provider_error"]
                 for v in votes
-                if v.get("provider_error") in ("auth", "access", "quota")
+                if v.get("provider_error")
+                in (
+                    "auth",
+                    "access",
+                    "quota",
+                    "temporary",
+                    "budget",
+                    "request",
+                    "timeout",
+                )
             }
         ),
         "cancelled_before_submission": sum(

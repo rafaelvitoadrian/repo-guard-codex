@@ -66,6 +66,9 @@ def prepare(args, run, row, data):
 def review(role, kind, data, args, notify):
     from .panel import worker
 
+    if hasattr(args, "admission"):
+        from .model_policy import review as worker
+
     if "extended" not in data and "related" not in data:
         return worker(role, kind, data, args, notify)
     from copy import copy
@@ -76,6 +79,7 @@ def review(role, kind, data, args, notify):
     choices = data.get("related", {})
     deadline = monotonic() + getattr(args, "timeout", 180)
     sessions = []
+    responses = []
     usage = {}
     rounds = getattr(args, "rounds", 2)
     widened = False
@@ -97,6 +101,7 @@ def review(role, kind, data, args, notify):
         if current is not None:
             current.timeout = max(1, int(deadline - monotonic()))
         answer = worker(role, kind, context, current, notify)
+        responses.append(answer)
         sessions.append(answer.get("session"))
         if usage is not None and answer.get("usage"):
             for k, v in answer["usage"].items():
@@ -124,6 +129,17 @@ def review(role, kind, data, args, notify):
             state="failed",
             verdict="needs-review",
             evidence="Independent session unavailable",
+        )
+    if hasattr(args, "admission"):
+        from .model_policy import total
+
+        answer.update(
+            requests=[a for v in responses for a in v["requests"]],
+            actual_usd=total(responses, "actual_usd"),
+            unconfirmed_reservation=sum(
+                v["unconfirmed_reservation"] for v in responses
+            ),
+            unconfirmed_usd=sum(v.get("unconfirmed_usd", 0) for v in responses),
         )
     answer.update(
         rounds=len(sessions),

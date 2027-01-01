@@ -22,6 +22,8 @@ def process(operation, spec):
                 max_completion_tokens=spec["limit"],
                 response_format={"type": "json_object"},
             )
+        if spec.get("fast"):
+            body["service_tier"] = "priority"
         if spec.get("reasoning"):
             body["reasoning_effort"] = spec["reasoning"]
         return body
@@ -36,6 +38,18 @@ def process(operation, spec):
             raise ValueError("Incomplete message")
         answer = doc["content"][0]["text"]
         usage = {k: u[k] for k in ("input_tokens", "output_tokens")}
+        if "cache_read_input_tokens" in u or "cache_creation_input_tokens" in u:
+            read, created = (
+                u.get("cache_read_input_tokens", 0),
+                u.get("cache_creation_input_tokens", 0),
+            )
+            if any(
+                type(n) is not int or n < 0
+                for n in (read, created, usage["input_tokens"])
+            ):
+                raise ValueError("Invalid cache counts")
+            usage["input_tokens"] += read + created
+            usage["cached_input_tokens"] = read
     else:
         item = doc["choices"][0]
         if (
@@ -49,11 +63,17 @@ def process(operation, spec):
             "input_tokens": u["prompt_tokens"],
             "output_tokens": u["completion_tokens"],
         }
+        details = u.get("prompt_tokens_details") or {}
+        if "cached_tokens" in details:
+            usage["cached_input_tokens"] = details["cached_tokens"]
+    mode = doc.get("service_tier")
+    cost = u.get("cost")
     vote = json.loads(answer)
     if (
         vote.get("severity", "unknown")
         not in ("unknown", "info", "low", "medium", "high", "critical")
         or not doc["id"]
+        or usage.get("cached_input_tokens", 0) > usage["input_tokens"]
         or vote["verdict"] not in spec["options"]
         or any(type(n) is not int or not 0 <= n < 10**9 for n in usage.values())
     ):
@@ -61,6 +81,10 @@ def process(operation, spec):
     return {
         "id": doc["id"],
         "reported_model": doc.get("model"),
+        "actual_mode": mode
+        if mode in ("priority", "default", "standard", "flex", "scale")
+        else None,
+        "cost": cost if type(cost) in (int, float) and 0 <= cost <= 1e6 else None,
         "severity": vote.get("severity", "unknown"),
         "verdict": vote["verdict"],
         "evidence": vote["evidence"],

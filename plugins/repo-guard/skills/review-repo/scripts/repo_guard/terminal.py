@@ -71,7 +71,7 @@ def content(run, page, paths, selected=None):
         lines = []
         for p in reversed(panels):
             lines.append(
-                f"{p['target']} · {p.get('provider', 'codex')} · {p['result']} · USD {p.get('estimated_usd', '?')}"
+                f"{p['target']} · {p.get('provider', 'codex')} · {p['result']} · estimasi USD {p.get('estimated_usd', '?')} · aktual USD {p['actual_usd'] if p.get('actual_usd') is not None else '?'}"
             )
             for v in p["votes"]:
                 u = v.get("usage") or {}
@@ -250,7 +250,7 @@ def fullscreen(key, options=None):
                 )
                 put(
                     1,
-                    f" {p.get('completed', 0)}/{p.get('total', 0)} · {tokens}{partial} tokens · USD {price} · {p.get('stage', run['stage'])}",
+                    f" {p.get('completed', 0)}/{p.get('total', 0)} · {tokens}{partial} tokens · est. USD {price} · {p.get('stage', run['stage'])}",
                 )
                 items = content(run, pages[index], paths, selected) or ["—"]
                 pos = min(max(pos, 0), len(items) - 1)

@@ -106,6 +106,8 @@ def review(args, role, kind, data, notify):
         "provider": args.provider,
         "model": args.model,
         "max_output": args.max_output,
+        "fast": getattr(args, "fast", False),
+        "openrouter": broker.is_openrouter(args),
         "timeout": args.timeout,
     }
     notify("isolating")

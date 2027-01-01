@@ -207,10 +207,9 @@ def parser():
     subs.add_parser("mcp", help="Local panel server over standard input/output")
     bind = subs.add_parser(
         "link-panel",
-        help="Share only counts for one selected local review with the panel",
+        help="Link counts for one local review. Optional anonymous component map.",
     )
     bind.add_argument("run", nargs="?", default="latest")
-    bind.add_argument("--disconnect", action="store_true")
     org = subs.add_parser("organization", help="Sinkronkan ringkasan ke dashboard privat")
     org.add_argument("config")
     org.add_argument("project")
@@ -223,6 +222,13 @@ def parser():
     change.add_argument("--approve", metavar="FILE")
     change.add_argument("--revoke", metavar="FILE")
     sources.add_argument("--days", type=int)
+    panel_mode = bind.add_mutually_exclusive_group()
+    panel_mode.add_argument("--disconnect", action="store_true")
+    panel_mode.add_argument(
+        "--map",
+        action="store_true",
+        help="Share component aliases, relations and agent metrics. Print legend locally.",
+    )
     controls = subs.add_parser("controls")
     controls.add_argument("inventory")
     controls.add_argument(

@@ -29,17 +29,40 @@ footer{color:var(--dim);font-size:12px;border-top:1px solid var(--line);padding-
 input{accent-color:var(--green);width:18px;height:18px}
 #save{background:var(--green);color:var(--bg);font-weight:600}
 #note{font-size:13px;color:var(--warn)}
+#architecture select{max-width:100%}
+#architecture h2{margin:0}
+#relations{border-left:2px solid var(--line);padding-left:12px;margin:10px 0}
+#relations div{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0;color:var(--dim)}
+#relations button{color:var(--green);font-family:monospace;background:var(--muted)}
+#agents{list-style:none;margin:0;padding:0;max-height:16rem;overflow:auto}
+#agents li{padding:9px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#agents small{display:block;color:var(--dim);font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+select{max-width:100%}
+@media(max-width:370px){
+ .grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ .cell{font-size:11px;padding:8px 5px;overflow-wrap:anywhere}
+ .cell b{font-size:22px}
+}
 </style></head>
 <body>
 <header><svg width="24" height="26" viewBox="0 0 24 26" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l9 4v7q0 7-9 11-9-4-9-11V6zM7 13l3 3 7-7"/></svg>
-<strong>Repo Guard</strong><button id="collapse" aria-expanded="true" aria-controls="review" title="Alt+Shift+G">Ringkas</button><button id="gear" aria-expanded="false" aria-controls="prefs">Setelan</button></header>
+<strong>Repo Guard</strong><button id="collapse" aria-expanded="true" aria-controls="review architecture work guide" title="Alt+Shift+G">Ringkas</button><button id="gear" aria-expanded="false" aria-controls="prefs">Setelan</button></header>
 <main><section><div class="row"><span id="state" role="status">Menghubungkan…</span><button id="refresh">Perbarui</button></div>
 <div id="note" role="alert"></div>
-<div id="empty" hidden><h1>Hubungkan satu review</h1><p>Di terminal proyek, pilih review lokal yang ingin ditampilkan.</p><code>repo-guard link-panel latest</code><p>Panel hanya menerima hitungan. Untuk memutus tautan, gunakan <b>repo-guard link-panel --disconnect</b>.</p></div>
+<div id="empty" hidden><h1>Hubungkan satu review</h1><p>Di terminal proyek, pilih review lokal yang ingin ditampilkan.</p><code>repo-guard link-panel latest</code><p>Untuk peta anonim, tambahkan <b>--map</b> di terminal pribadi. Pilih <b>Perbarui</b> setelah menautkan. Untuk memutus tautan, gunakan <b>repo-guard link-panel --disconnect</b>.</p></div>
 <div id="review" hidden>
 <h1 id="total"></h1><p id="caption"></p>
 <div class="grid"><div class="cell">Terverifikasi<b id="verified"></b></div><div class="cell">Perlu tinjauan<b id="pending"></b></div><div class="cell">Ditolak<b id="unsupported"></b></div></div>
 </div></section>
+<section id="architecture" hidden>
+<div class="row"><h2><label for="component">Peta komponen</label></h2><select id="component"></select></div>
+<p id="mapStatus"></p>
+<div id="relations"><div id="incoming"></div><div id="outgoing"></div></div>
+<h2 id="agentTitle"></h2>
+<ul id="agents" aria-labelledby="agentTitle"></ul>
+<p id="limited"></p>
+</section>
 <section id="work" hidden><h2>Sesi panel</h2>
 <progress value="0" max="1" id="bar" aria-label="Sesi selesai"></progress>
 <div class="row">Selesai<b id="done"></b></div><div class="row">Gagal<b id="failed"></b></div>
@@ -69,8 +92,63 @@ const menu=__GUIDE__;
 menu.forEach((entry,i)=>$("mode").add(new Option((i+1)+". "+entry[0],String(i+1))));
 $("mode").onchange=()=>{$("action").textContent=$("mode").value?menu[Number($("mode").value)-1][1]:"Lihat langkah awal tanpa menjalankan model."};
 const fields=["ascii","reduced_motion","reminders"];
+const phases={queued:"Menunggu",reading:"Menerima bukti",connected:"Terhubung",reviewing:"Meninjau",
+ processing:"Memproses",reported:"Dilaporkan",preparing:"Menyiapkan",isolating:"Mengisolasi",validating:"Memvalidasi",
+ "expanded evidence":"Menambah bukti",running:"Berjalan",done:"Selesai",failed:"Gagal",cancelled:"Dibatalkan",
+ interrupted:"Terputus",unknown:"Tidak diketahui"};
+const verdicts={verified:"Terverifikasi",unsupported:"Ditolak","needs-review":"Perlu tinjauan",approve:"Disetujui",reject:"Ditolak"};
+const choose=$("component");
+function relation(id,label,keys){
+ const el=$(id), signature=keys.join(",");
+ if(el.dataset.keys===signature)return;
+ el.dataset.keys=signature;
+ el.replaceChildren(label+(keys.length?"":" —"));
+ for(const key of keys){
+  const button=document.createElement("button");
+  button.textContent=key;
+  button.onclick=()=>{choose.value=key;drawMap();choose.focus({preventScroll:true})};
+  el.append(button);
+ }
+}
+function drawMap(){
+ const map=current?.map, nodes=map?.nodes||[];
+ $("architecture").hidden=collapsed||!Number.isInteger(current?.total);
+ if(!map||!nodes.length){
+  choose.replaceChildren();choose.hidden=true;
+  $("mapStatus").textContent=map?"Belum ada komponen dalam jurnal.":"Aktifkan peta anonim di terminal pribadi dengan repo-guard link-panel latest --map.";
+  delete $("agents").dataset.node;
+  for(const id of ["incoming","outgoing","agents","agentTitle","limited"]){
+   $(id).replaceChildren();delete $(id).dataset.keys;
+  }
+  return;
+ }
+ choose.hidden=false;
+ const before=choose.value;
+ if(nodes.length!==choose.length||nodes.some((n,i)=>n.key!==choose.options[i].value)){
+  choose.replaceChildren(...nodes.map(n=>new Option(n.key,n.key)));
+  if(nodes.some(n=>n.key===before))choose.value=before;
+ }
+ const node=nodes.find(n=>n.key===choose.value);
+ const left=node.total-node.verified-node.unsupported;
+ $("mapStatus").textContent=node.total?node.verified+" terverifikasi · "+left+" perlu tinjauan · "+node.unsupported+" ditolak":"Tanpa entri laporan";
+ relation("outgoing","→ Memakai",node.links);
+ relation("incoming","← Dipakai oleh",nodes.filter(n=>n.links.includes(node.key)).map(n=>n.key));
+ $("agentTitle").textContent=node.agents.length?"Aktivitas agen · "+node.agents.length:"Tidak ada aktivitas dalam cuplikan";
+ const feed=$("agents"), top=feed.dataset.node===node.key?feed.scrollTop:0;
+ feed.dataset.node=node.key;
+ feed.replaceChildren(...node.agents.map(agent=>{
+  const li=document.createElement("li"), detail=document.createElement("small");
+  li.textContent=agent.role+" · "+(phases[agent.state]||phases.unknown);
+  detail.textContent=[verdicts[agent.result]||"Belum ada hasil",agent.duration==null?"Durasi —":agent.duration+" dtk",agent.tokens==null?"Token —":agent.tokens+" token"].join(" · ");
+  li.append(detail);return li;
+ }));
+ feed.scrollTop=top;
+ $("limited").textContent=[map.limited?"Peta dibatasi. Periksa peta lokal lengkap.":"",map.omitted?map.omitted+" sesi lama tidak ditampilkan.":""].join(" ");
+}
+choose.onchange=drawMap;
 function render(d){
  current=d;
+ drawMap();
  const linked=Number.isInteger(d.total);
  $("state").textContent=labels[d.status]||"Tidak tersedia";
  $("state").classList.toggle("bad",!!(d.failed||d.status==="unavailable"||d.status==="incomplete"));
@@ -86,13 +164,27 @@ function render(d){
  $("done").textContent=d.done+" / "+d.sessions;
  $("bar").max=d.sessions||1;$("bar").value=d.done;
  }
+ else{
+  for(const k of ["total","caption","verified","pending","unsupported","failed","cancelled","tokens","done"])$(k).textContent="";
+  $("bar").max=1;$("bar").value=0;
+  clearInterval(timer);timer=null;
+ }
  $("clock").textContent="Lokal · "+new Date().toLocaleTimeString("id-ID");
 }
 async function refresh(){
  if(!ready||busy||document.hidden)return;
  busy=true;
- try{render(await call("guard_status"));$("note").textContent=""}
- catch{$("note").textContent="Pembaruan gagal. Data terakhir mungkin sudah berubah."}
+ try{
+  const data=await call("guard_status");
+  if(!ready)return;
+  render(data);
+  $("note").textContent=data.status==="unavailable"?"Tautkan jurnal yang tersedia dan tidak sensitif, lalu pilih Perbarui.":"";
+  if(Number.isInteger(data.total)&&timer===null)timer=setInterval(refresh,3000);
+ }
+ catch{
+  render({status:"unavailable",display:current?.display||{theme:"auto"}});
+  $("note").textContent="Pembaruan berhenti. Periksa host lalu pilih Perbarui.";
+ }
  finally{busy=false}
 }
 function toggle(){
@@ -100,7 +192,9 @@ function toggle(){
  $("collapse").setAttribute("aria-expanded",String(!collapsed));if(current)render(current);
 }
 $("collapse").onclick=toggle;$("refresh").onclick=refresh;
-document.addEventListener("keydown",e=>{if(e.altKey&&e.shiftKey&&e.code==="KeyG"&&!e.repeat){e.preventDefault();toggle()}});
+document.addEventListener("keydown",e=>{if(e.altKey&&e.shiftKey&&e.code==="KeyG"&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&
+ !e.defaultPrevented&&!e.isComposing&&!e.getModifierState("AltGraph")&&
+ !e.target.isContentEditable&&!e.target.closest?.("input,textarea,select,[role=textbox]")){e.preventDefault();toggle()}});
 $("gear").onclick=()=>{
  if(!current)return;
  $("prefs").hidden=!$("prefs").hidden;$("gear").setAttribute("aria-expanded",String(!$("prefs").hidden));
@@ -115,12 +209,12 @@ window.addEventListener("message",e=>{
  if(e.source!==window.parent||window.parent===window||(origin!==null&&origin!==e.origin))return;
  const m=e.data;if(!m||m.jsonrpc!=="2.0")return;
  if(pending.has(m.id)&&!m.method){origin=e.origin;pending.get(m.id)(m);pending.delete(m.id)}
- if(m.method==="ui/notifications/tool-result"&&m.params?.structuredContent?.display)render(m.params.structuredContent);
- if(m.method==="ui/resource-teardown"){clearInterval(timer);ready=false;post({id:m.id,result:{}})}
+ if(m.method==="ui/notifications/tool-result"&&timer!==null)refresh();
+ if(m.method==="ui/resource-teardown"){ready=false;render({status:"unlinked",display:{theme:"auto"}});post({id:m.id,result:{}})}
 });
-document.addEventListener("visibilitychange",refresh);
+document.addEventListener("visibilitychange",()=>{if(timer!==null)refresh()});
 rpc("ui/initialize",{protocolVersion:"2026-01-26",appInfo:{name:"repo-guard",version:"__VERSION__"},appCapabilities:{}})
-.then(()=>{ready=true;post({method:"ui/notifications/initialized"});refresh();timer=setInterval(refresh,3000);
+.then(()=>{ready=true;post({method:"ui/notifications/initialized"});refresh();
  new ResizeObserver(()=>post({method:"ui/notifications/size-changed",params:{height:Math.ceil(document.body.getBoundingClientRect().height)}})).observe(document.body)})
 .catch(()=>{$("state").textContent="Host MCP tidak terhubung";$("note").textContent="Gunakan repo-guard dashboard latest di terminal."});
 </script></body></html>"""

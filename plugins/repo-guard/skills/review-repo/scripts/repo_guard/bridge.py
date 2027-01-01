@@ -2,6 +2,7 @@
 
 import json
 import re
+import secrets
 import sys
 from argparse import Namespace
 from collections import Counter
@@ -46,7 +47,19 @@ def link(args):
     if run["id"] != folder.name or run.get("sensitive") or lifecycle.classify(run):
         raise ValueError("Cannot link this review")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    save(path, {"file": str(state), "id": folder.name})
+    cfg = {"file": str(state), "id": folder.name}
+    if args.map:
+        from .metadata import redact
+        from .panel_map import projection
+
+        salt = secrets.token_bytes(32)
+        _, aliases = projection(run, salt)
+        save(path, dict(cfg, map_key=salt.hex()))
+        print("Peta anonim terhubung. Legenda lokal untuk terminal pribadi")
+        for name, key in aliases.items():
+            print(key, json.dumps(redact(name)))
+        return
+    save(path, cfg)
     print("Linked one review (counts only) ·", folder.name)
 
 
@@ -76,7 +89,7 @@ def values(changes=None):
     return {k: result[k] for k in FIELDS}
 
 
-def snapshot():
+def snapshot(include_map=False):
     data = {"status": "unlinked", "display": values(), "version": __version__}
     if not binding().exists():
         return data
@@ -120,6 +133,12 @@ def snapshot():
             )
             else ("complete" if run.get("stage") == "complete" else "import")
         )
+        if include_map and "map_key" in cfg:
+            from .panel_map import projection
+
+            if not re.fullmatch("[a-f0-9]{64}", cfg["map_key"]):
+                raise ValueError("Invalid map")
+            data["map"], _ = projection(run, bytes.fromhex(cfg["map_key"]))
         data.update(
             status=phase,
             total=len(rows),
@@ -195,7 +214,7 @@ def call(name, args):
     if args != {}:
         raise ValueError("Unexpected arguments")
     if name in ("guard_panel", "guard_status"):
-        return snapshot()
+        return snapshot(include_map=name == "guard_status")
     if name == SETTINGS["readTool"]:
         return {
             "values": values(),

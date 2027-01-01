@@ -140,6 +140,9 @@ def declarations(args, run):
     paths = getattr(args, "deployment", [])
     exports = getattr(args, "connector_export", [])
     github = getattr(args, "github_facts", [])
+    if getattr(args, "approved_deployment", False):
+        from .sources import approved
+        return approved(run, tree(run["rev"]))
     if not paths and not exports and not github:
         return []
     index = tree(run["rev"])

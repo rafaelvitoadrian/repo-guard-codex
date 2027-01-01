@@ -55,6 +55,8 @@ def compare(path, evidence, strict):
             "service": service,
             "owner": record["owner"] or "unknown",
             "boundary": record["boundary"] or "unknown",
+            "controls": sorted(controls),
+            "missing_fields": [k for k in ("owner", "boundary") if not record[k]],
             "not_documented": sorted(required - controls),
         }
         matches = []
@@ -106,6 +108,15 @@ def compare(path, evidence, strict):
         json.dumps(
             {
                 "basis": "declarations only",
+                "limitations": "Hanya deklarasi terpilih. Tidak mencari kerentanan otomatis atau menjamin keamanan sistem.",
+                "required_controls": sorted(required),
+                "coverage": {
+                    "services": len(services),
+                    "owners": sum(bool(r["owner"]) for r in services.values()),
+                    "boundaries": sum(bool(r["boundary"]) for r in services.values()),
+                    "declared_required": sum(len(required & r["controls"]) for r in services.values()),
+                    "expected": len(required) * len(services),
+                },
                 "inventory_sha256": inventory,
                 "sources": list(sources),
                 "services": result,

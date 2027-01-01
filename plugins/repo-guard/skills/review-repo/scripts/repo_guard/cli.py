@@ -211,6 +211,11 @@ def parser():
     )
     bind.add_argument("run", nargs="?", default="latest")
     bind.add_argument("--disconnect", action="store_true")
+    sources = subs.add_parser("deployment-sources", help="Kelola izin sumber deployment Git")
+    change = sources.add_mutually_exclusive_group()
+    change.add_argument("--approve", metavar="FILE")
+    change.add_argument("--revoke", metavar="FILE")
+    sources.add_argument("--days", type=int)
     controls = subs.add_parser("controls")
     controls.add_argument("inventory")
     controls.add_argument(
@@ -276,6 +281,7 @@ def parser():
         "--github-facts", action="append", default=[], metavar="OWNER/REPO@SHA:FILE"
     )
     triage.add_argument("--privacy-output", metavar="NEW_DIR")
+    triage.add_argument("--approved-deployment", action="store_true")
     triage.add_argument("--deployment", action="append", default=[])
     triage.add_argument("--connector-export", action="append", default=[])
     triage.add_argument("--tui", action="store_true")
@@ -601,6 +607,11 @@ def dispatch(p, args):
         from . import bridge
 
         return bridge.serve() if cmd == "mcp" else bridge.link(args)
+    if cmd == "deployment-sources":
+        from .sources import manage
+        if not lifecycle.inside():
+            raise ValueError("Gunakan dalam repositori Git")
+        return manage(args)
     if cmd == "controls":
         from .declarations import compare
 
@@ -628,6 +639,11 @@ def dispatch(p, args):
             args.expand = True
             args.effort = "deep"
             args.radius = max(12, args.radius)
+        if args.approved_deployment and (
+            args.sealed or args.memory_mib is not None or args.retention != "journal"
+            or args.github_facts or args.connector_export or args.deployment or not lifecycle.inside()
+        ):
+            raise ValueError("Gunakan hanya sumber yang disetujui di jurnal Git lokal")
         if args.github_facts and args.sealed:
             raise ValueError("Connector reads are not supported in sealed mode")
         if args.privacy_output:

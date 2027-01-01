@@ -1,7 +1,7 @@
 name: Qualify Repo Guard candidate
 on:
   push:
-    branches: ['release/repo-guard-8-candidate']
+    branches: ['release/repo-guard-8-candidate', 'release/repo-guard-9-candidate']
   workflow_dispatch:
 permissions:
   contents: read
@@ -101,3 +101,19 @@ jobs:
           path: ${{ runner.temp }}/release/
           retention-days: 7
           if-no-files-found: error
+  platforms:
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: npm install --global @openai/codex@0.172.0-alpha.2
+      - run: python -B tests/qualification/platforms.py

@@ -20,3 +20,9 @@ Satu putaran pada Linux 6.18.64 x86_64, Python 3.12.14, revisi data bf4eabbb441d
 | affef6e | 4,2505 | 4,2642 | 23400 | 0,2309 | 0,2569 | 3,0976 |
 
 Rasio waktu total 0,68. Startup dan penulisan perintah batal lebih lambat pada putaran ini. Variasi beban dan cache tidak dikendalikan. Waktu perintah batal mengukur penulisan saat jeda, bukan waktu henti worker. Kedua versi menolak input yang berubah dan memulihkan 400/400 lokasi, 100 duplikat, semua needs-review di JSON, JSONL, SARIF dan Markdown. Tidak ada sesi, token atau token cache. Biaya provider tidak berlaku. RSS adalah maksimum satu proses anak termasuk persiapan Git, bukan jumlah semua proses. Tidak ada klaim kapasitas di atas data uji ini.
+
+## Akurasi dan konsistensi
+
+CSP-24 tetap BLOCKED untuk bukti dua produk. Setelah dua observasi independen per produk tersedia, jalankan `python3 tests/qualification/accuracy.py kunci.json rg1.json rg2.json cs1.json cs2.json` pada ekspor ringkas sesuai format compare.py. Kunci JSON berisi revision, input_sha256 dan answers berupa pemetaan ID ke verified, unsupported atau needs-review. Untuk contoh T1 yang disetujui, gunakan demo-retention → verified dan revisi serta hash dari VALIDASI-V8.md. Jangan mengubah kasus prosedural seperti duplikat dan perpindahan baris menjadi label biner.
+
+Skrip menolak perbedaan ID, mode, revisi dan input serta pergantian versi, model atau penyedia antarputaran produk yang sama. Konsistensi menghitung keputusan sama per produk. Penyebut tingkat FP adalah FP + TN, FN adalah FN + TP. Putusan tertunda dan acuan nonbiner dilaporkan terpisah. Tanpa penyebut, rasio null. Periksa asal berkas dan independensi sesi di layanan sebelum menerima hasil. Uji unit hanya memvalidasi aritmetika dan penolakan input. Lihat pula [hasil antrean dan pengulangan independen](V9-REVIEW-SCALE.md).

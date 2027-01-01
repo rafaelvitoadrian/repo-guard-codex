@@ -1,0 +1,36 @@
+name: Attach verified Repo Guard v8.0.0 assets
+on:
+  push:
+    branches: ['release/upload-v8.0.0']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  attach:
+    if: github.repository == 'rafaelvitoadrian/repo-guard-codex' && github.ref == 'refs/heads/release/upload-v8.0.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check release target and fetch the qualified artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          rev=7a8f59acda3f9e17ba994b81a03e31da4615f13a
+          test "$(gh api "$repo/commits/main" --jq .sha)" = "$rev"
+          for id in 53173442129 53173852934; do
+            test "$(gh api "$repo/actions/runs/$id" --jq '.head_sha+" "+.conclusion')" = "$rev success"
+          done
+          gh api "$repo/releases/506722780" | jq -e --arg rev "$rev" '.draft and (.tag_name=="v8.0.0") and (.target_commitish==$rev) and (.assets|length==0)'
+          gh api "$repo/actions/artifacts/18415432575/zip" > qualified.zip
+          echo '11f6136d588682e19ef5fa11dd4c64cebb5cdd7905b0c17663809e02685a28f6  qualified.zip' | sha256sum -c -
+          unzip -q qualified.zip
+          test "$(cat REVISION)" = "$rev"
+          sha256sum -c SHA256SUMS.txt
+      - name: Attach the four verified assets to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload v8.0.0 --repo "$GITHUB_REPOSITORY" REVISION SHA256SUMS.txt repo-guard-codex-v8.0.0.zip repo_guard_codex-8.0.0-py3-none-any.whl

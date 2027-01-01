@@ -2,6 +2,12 @@
 
 Tujuan uji ini adalah mengukur triase atas **satu laporan sintetis yang sudah tersedia**. Gunakan dua checkout bersih dan akun resmi masing-masing produk. Jangan bagikan API key, token login, file `.env`, folder `.git`, log mentah atau percakapan privat. Simpan observasi di luar repo.
 
+## Cakupan rilis independen v8.0.0
+
+Pemilik proyek telah meninjau dan menyetujui [acuan T1–T7](acuan-v8.csv) untuk G03. Template kosong tetap tersedia untuk tinjauan baru. Uji model nyata untuk rilis ini dibatasi pada Codex. Jalankan dua panel independen dan dua percakapan sintetis. Simpan hasil aktual dan pisahkan biaya yang tidak dilaporkan dari biaya nol. Rilis mensyaratkan keberhasilan pemeriksaan lokal, model dan GitHub untuk lingkup ini.
+
+Atas keputusan pemilik, G09 tidak menjadi syarat publikasi Repo Guard independen. Langkah untuk Claude pada bagian 4 dan 5 hanya berlaku jika ada perbandingan terpisah pada masa mendatang. Kesetaraan dengan Claude Security dan dukungan langsung Hosted Claude Security belum terbukti.
+
 ## 1. Tetapkan ruang lingkup dan kunci jawaban
 
 - Siapkan Git, Python 3.10+ untuk jalur dengan sandbox, Codex CLI yang mendukung plugin dan login Codex dengan kuota. Untuk sisi Claude, siapkan Claude Code, plugin Claude Security dan akses paket atau API yang mendukung triase. Ikuti [petunjuk resmi](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-security#triaging-findings-you-already-have). Catat versi yang benar-benar terpasang. Acuan dokumentasi awal adalah 0.13.1.

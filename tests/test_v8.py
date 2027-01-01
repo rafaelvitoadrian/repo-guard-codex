@@ -106,6 +106,9 @@ class Candidate(unittest.TestCase):
         self.commit()
         self.cli("ci", "--output", "empty")
         rec = json.loads(self.cli("receipt", "empty", "0"))
+        self.assertEqual(
+            json.loads((self.repo / "empty/report.json").read_text())["rows"], []
+        )
         self.assertEqual(rec["skipped"], "false")
         self.cli("publishable-sarif", "empty", rec["report_sha256"], "empty.sarif")
         self.git("config", "core.sparseCheckout", "true")

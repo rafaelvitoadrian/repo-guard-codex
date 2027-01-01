@@ -276,6 +276,7 @@ class Upgrade(unittest.TestCase):
         self.assertFalse(stamp["complete"])
         self.assertEqual(stamp["verification"]["incomplete"], [self.row()["id"]])
         self.assertEqual(stamp["verification"]["failed_sessions"], 1)
+        self.assertEqual(self.row()["status"], "needs-review")
         self.assertFalse(
             json.loads(self.cli("receipt", "out", "2", code=2))["report_sha256"]
         )

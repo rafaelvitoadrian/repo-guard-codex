@@ -675,6 +675,9 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":13,"output_tok
         self.assertEqual(
             sarif["runs"][0]["results"][0]["suppressions"][0]["kind"], "external"
         )
+        self.assertEqual(self.row()["status"], "unsupported")
+        self.cli("draft", "latest", "--evidence", "POLICY.md", code=2)
+        self.assertFalse(list(self.latest().parent.rglob("*.patch")))
         self.assertIn(self.row()["id"], (out / "PRECONDITIONS.md").read_text())
 
     def test_5_resume_roles(self):

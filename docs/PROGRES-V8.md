@@ -28,9 +28,9 @@ Tanpa `--since`, perbandingan dimulai dari RC3. Dengan `--since`, laporan hanya 
 
 ## Kapan harus melanjutkan
 
-- G03 menunggu pemeriksaan manusia atas T1–T7. Tidak ada keputusan yang diisi otomatis.
+- G03 selesai. Pemilik proyek menyetujui [ketujuh acuan](acuan-v8.csv). Tes T1–T7 lulus pada data sintetis.
 - G08 memerlukan sesi model nyata yang berhasil. Hentikan percobaan jika autentikasi ditolak. Tinjau anggaran sebelum menjalankan ulang.
-- G09 hanya bisa dinilai dengan observasi kedua produk pada input dan revisi yang sama. Perbandingan ini tidak dijalankan dalam RC4.
+- G09 hanya bisa dinilai dengan observasi kedua produk pada input dan revisi yang sama. Pemilik mengecualikan perbandingan ini dari keputusan rilis independen v8. Tidak ada klaim kesetaraan.
 - G10 tetap terbuka sampai bukti dan cakupan rilis stabil diputuskan. [Panduan validasi](VALIDASI-V8.md) menjelaskan cara merekam hasil.
 
 ## Uji tanpa sesi model

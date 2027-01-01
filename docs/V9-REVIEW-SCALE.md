@@ -53,3 +53,13 @@ Revisi sintetis `bf4eabbb441de37e4be04ea7735a478a44075af2`, SHA-256 gabungan mas
 | fbc3027 RC | 0,4276 | 4,0155 | 5,3077 | 5,0468 | 23.480 |
 
 Keduanya lulus pada 10.000 berkas tambahan dan menemukan 400/400 lokasi, 100 duplikat serta status needs-review identik di empat ekspor. Perubahan input saat jeda ditolak dan resume berhasil sesudah pemulihan. Tanpa sesi atau token model. Startup RC lebih lambat 0,1439 detik pada putaran ini. Perubahan total kecil dan tidak bisa digeneralisasi dari satu putaran pada mesin yang dipakai bersama.
+
+## CSP-25 · Bukti CI lintas OS
+
+[Workflow 53178611494](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53178611494) pada c2f09f0 melengkapi pemeriksaan lokal. Codex CLI 0.172.0-alpha.2 menjalankan empat langkah instalasi per OS dengan status installed dan enabled. Triase, dashboard menu, ekspor dan pembacaan jurnal lama lulus. Tampilan curses memerlukan terminal yang kompatibel. Windows menggunakan CLI Python dan menu, tanpa launcher POSIX. Bubblewrap dan sealed hanya pada Linux yang memenuhi syarat.
+
+| Runner | Python | Git | Job |
+|---|---|---|---|
+| Ubuntu 22.04, kernel 6.8.0-1077-azure | 3.10.12 | 2.56.1 | [Lulus](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53178611494/job/164676932598) |
+| macOS 26.7.3 arm64 | 3.15.3 | 2.56.1 | [Lulus](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53178611494/job/164676932703) |
+| Windows Server 2025 10.0.26100 | 3.12.10 | 2.56.1.windows.2 | [Lulus](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53178611494/job/164676932743) |

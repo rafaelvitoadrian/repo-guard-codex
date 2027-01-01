@@ -1,6 +1,10 @@
 # Repo Guard untuk Codex
 
-**Repo Guard 8.0.0** · [Catatan rilis dan hasil uji](docs/RILIS-V8.md) · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
+**Repo Guard 9.0.0-rc.1 · Kandidat pengujian** · [Pemasangan dan migrasi](docs/V9-MIGRATION.md) · [Perubahan](CHANGELOG.md) · [Hasil tes](docs/V9-TEST-RESULTS.md) · [Batas rilis](docs/V9-BLOCKERS.md)
+
+Untuk menampilkan peta beralias, gunakan `repo-guard link-panel latest --map` di terminal privat setelah triase. Lihat [panel MCP](docs/V9-PANEL.md), [dashboard organisasi](docs/V9-DASHBOARD.md), [deployment dan inventaris](docs/V9-SOURCES.md), [kebijakan model](docs/V9-MODEL.md), [perubahan CI](docs/V9-CI.md) dan [benchmark](docs/V9-BENCHMARK.md). Fitur pengiriman tetap memerlukan persetujuan eksplisit.
+
+**Stabil 8.0.0** · [Catatan rilis dan hasil uji](docs/RILIS-V8.md) · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
 
 Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa laporan keamanan yang sudah tersedia, dan meninjau patch tanpa mengubah kode asli. Implementasi ini independen dan tidak terhubung dengan Claude Security. Repo Guard tidak berburu kerentanan baru secara otomatis.
 
@@ -289,7 +293,7 @@ Tandai `repo-guard patches latest --mark accepted` hanya setelah kamu meninjau d
 | `REPO_GUARD_AGENTS`, `REPO_GUARD_BUDGET`, `REPO_GUARD_REASONING` | Default 3 sesi paralel dan estimasi 200.000 token. Kosongkan reasoning untuk Anthropic. |
 | `REPO_GUARD_FORKS` dan `REPO_GUARD_BOTS` | Fork hanya menjalankan pemeriksaan lokal, atau ditolak dengan `deny`. Daftar login bot tepercaya dipisah koma. |
 | `REPO_GUARD_DRAFTS` | `true` mengikutkan draft PR. Default menunggu ready for review. |
-| `REPO_GUARD_SCHEDULE_FAIL_ON` | Ambang khusus jadwal, default mengikuti `REPO_GUARD_FAIL_ON`. |
+| `REPO_GUARD_SCHEDULE_FAIL_ON` | Ambang khusus jadwal dan pemicu manual v9, default mengikuti `REPO_GUARD_FAIL_ON`. |
 
 Job `metadata` memeriksa laporan di Git. Ketika review model aktif, job `reviewers` menentukan ambang menggunakan severity efektif. Job `reports` menggabungkan status pemeriksaan. Job `fixes` memeriksa SHA-256 laporan, kelengkapan dan commit sebelum memprosesnya. Kedua job model mewajibkan sandbox Linux. Gunakan `repo-guard review-pr latest 42` untuk melihat komentar dari run `ci-review --base ...` sebelum publikasi. Lihat [keluaran composite action](action.yml) termasuk `verdict`, `skipped`, `report_sha256`, `receipt` dan jumlah per severity.
 

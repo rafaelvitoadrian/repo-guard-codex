@@ -368,3 +368,51 @@ class Policy(unittest.TestCase):
         self.assertEqual(len(vote["requests"]), 2)
         self.assertAlmostEqual(vote["actual_usd"], 0.035)
         self.assertAlmostEqual(args.admission.usd, 0.035)
+
+    def test_cancelled_second_round_still_counts_first_on_resume(self):
+        from argparse import Namespace
+
+        from repo_guard import contextual, panel
+
+        args = Namespace(
+            provider="gateway",
+            model="org/demo",
+            timeout=20,
+            rounds=2,
+            max_output=512,
+            input_rate=2,
+            output_rate=3,
+            budget=20000,
+            budget_usd=0.01,
+        )
+        args.admission = model_policy.Admission(args, {})
+        first = {
+            "state": "done",
+            "verdict": "needs-review",
+            "evidence": "READ report",
+            "actual_usd": 0.01,
+            "usage": {"input_tokens": 10, "output_tokens": 2},
+            "session": "a",
+        }
+        with patch.object(panel, "worker", return_value=first) as call:
+            vote = contextual.review(
+                "triage",
+                "finding",
+                {"related": {"report": "demo"}},
+                args,
+                lambda _: None,
+            )
+            self.assertEqual(call.call_count, 1)
+        self.assertEqual(vote["state"], "failed")
+        self.assertEqual(vote["provider_error"], "budget")
+        self.assertEqual(vote["session_ids"], ["a"])
+        self.assertEqual(vote["rounds"], 1)
+        p = {"kind": "finding", "votes": [vote], "rates": [2, 3]}
+        broker.account(p)
+        self.assertEqual(p["actual_usd"], 0.01)
+        run = {"id": "demo", "stage": "complete", "panels": [p]}
+        summary = lifecycle.stats(run)
+        self.assertEqual(summary["known_tokens"], 12)
+        self.assertEqual(summary["sessions"], 1)
+        self.assertEqual(summary["actual_usd"], 0.01)
+        self.assertEqual(model_policy.Admission(args, run).take(1234, 0.005), "budget")

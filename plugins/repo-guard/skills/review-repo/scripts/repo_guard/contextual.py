@@ -101,6 +101,12 @@ def review(role, kind, data, args, notify):
         if current is not None:
             current.timeout = max(1, int(deadline - monotonic()))
         answer = worker(role, kind, context, current, notify)
+        if answer["state"] == "cancelled":
+            # Putaran yang belum dikirim tidak menghapus tagihan putaran sebelumnya.
+            if not responses:
+                return dict(answer, rounds=0, session_ids=[], first_session=None)
+            answer["state"] = "failed"
+            break
         responses.append(answer)
         sessions.append(answer.get("session"))
         if usage is not None and answer.get("usage"):

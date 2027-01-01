@@ -2,6 +2,7 @@
 
 from . import __version__
 from .inputs import digest
+from .metadata import decision_reason
 
 
 def latest_tests(patch):
@@ -102,7 +103,7 @@ def extra_reports(folder, run, write, save, md):
             )
         conditions.append("")
         triage.append(
-            f"- {fid} · {md(r['rule'])} · {r['status']} · {r.get('assessed_severity', 'unrated')} · sumber {r['severity']}"
+            f"- {fid} · {md(r['rule'])} · {r['status']} · {r.get('assessed_severity', 'unrated')} · sumber {r['severity']} · {decision_reason(r)}"
         )
     write(folder / "PRECONDITIONS.md", "\n".join(conditions) + "\n")
     write(folder / "TRIAGE.md", "\n".join(triage) + "\n")

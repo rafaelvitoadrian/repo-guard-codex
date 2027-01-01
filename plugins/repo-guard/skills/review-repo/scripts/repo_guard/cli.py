@@ -603,6 +603,19 @@ def dispatch(p, args):
     cmd = args.command
     from . import lifecycle
 
+    isolated = getattr(args, "isolated", False)
+    sealed = getattr(args, "sealed", False)
+    if isolated or sealed:
+        if getattr(args, "provider", None) == "codex" and (
+            isolated or getattr(args, "send", False)
+        ):
+            raise ValueError(
+                "Codex CLI tidak mendukung --isolated atau pengiriman --sealed. "
+                "Gunakan penyedia API yang disetujui di Linux."
+            )
+        from .sandbox import require_linux
+
+        require_linux()
     if cmd in ("link-panel", "mcp"):
         from . import bridge
 

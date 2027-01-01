@@ -4,12 +4,19 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from threading import Timer
 
 
+def require_linux():
+    if sys.platform != "linux":
+        raise ValueError("Isolasi bubblewrap dan sealed memerlukan Linux. Tidak ada fallback.")
+
+
 def sandbox(work=None):
+    require_linux()
     exe = shutil.which("bwrap", path="/usr/bin:/bin")
     if not exe:
         raise ValueError("Install bubblewrap. No unsandboxed fallback.")

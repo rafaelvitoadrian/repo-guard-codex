@@ -18,6 +18,14 @@ case "$1" in
     if [[ -n "${REVIEW_DIGEST:-}" ]]; then
       python3 -IB "$cli" restore "$RUNNER_TEMP/verified" "$REVIEW_DIGEST"
     fi
+    # A second job must inherit the first job's decision, even on a blocked review.
+    python3 -IB - "$RUNNER_TEMP/verified/report.json" "${THRESHOLD:-high}" "${MINIMUM:-any}" <<'PYTHON'
+import json,sys
+from pathlib import Path
+policy = json.loads(Path(sys.argv[1]).read_bytes())["policy"]
+if (policy["threshold"], policy["minimum"]) != tuple(sys.argv[2:]):
+    raise SystemExit("Kebijakan patch berbeda dari hasil panel")
+PYTHON
     count=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["rows"]))' "$RUNNER_TEMP/verified/verified.json")
     if [[ "$count" -gt 0 ]]; then
       rc=0

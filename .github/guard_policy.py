@@ -7,6 +7,42 @@ import subprocess
 from pathlib import Path
 
 
+def test_environment(env):
+    """Accept a fixed test profile and literal, non-secret values. No host lookup."""
+    if not env.get("PATCH_TEST") and not env.get("TEST_ENV"):
+        return None
+    raw = env.get("TEST_ENV") or "{}"
+    allowed = {"NODE_ENV": "test", "TZ": "UTC", "CI": "true"}
+
+    def validate(pairs):
+        if len(pairs) != len(dict(pairs)):
+            raise ValueError
+        return dict(pairs)
+
+    try:
+        if env.get("PATCH_TEST") != "unittest" or len(raw) > 512:
+            raise ValueError
+        values = json.loads(raw, object_pairs_hook=validate)
+        if not isinstance(values, dict) or any(
+            key not in allowed or value != allowed[key] for key, value in values.items()
+        ):
+            raise ValueError
+        return values
+    except (ValueError, RecursionError):
+        raise ValueError("Profil tes atau variabel tes tidak diizinkan") from None
+
+
+def threshold(event_name, env):
+    """Resolve the workflow gate once. Only the chosen value can reach an output."""
+    special = event_name in ("schedule", "workflow_dispatch")
+    value = (env.get("SCHEDULE_THRESHOLD") if special else None) or env.get(
+        "THRESHOLD"
+    ) or "high"
+    if value not in ("off", "info", "low", "medium", "high", "critical"):
+        raise ValueError("Ambang CI tidak dikenal")
+    return value
+
+
 def policy(event, name, repo, env):
     pr = event.get("pull_request", {})
     if name == "pull_request" and not pr:
@@ -18,12 +54,14 @@ def policy(event, name, repo, env):
     author = pr.get("user", {})
     trusted = {s.strip().lower() for s in env.get("BOTS", "").split(",") if s.strip()}
     bot = author.get("type") == "Bot" and author.get("login", "").lower() not in trusted
+    main = env.get("GITHUB_REF", "refs/heads/main") == "refs/heads/main"
     return {
+        "threshold": threshold(name, env),
         "local": not draft,
         "trusted": not (external or draft or bot),
         "model": not (external or draft or bot)
         and env.get("AI") == "true"
-        and name in ("pull_request", "schedule", "workflow_dispatch"),
+        and (name == "pull_request" or (main and name in ("schedule", "workflow_dispatch"))),
     }
 
 
@@ -85,6 +123,8 @@ if __name__ == "__main__":
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
     stages = policy(event, os.environ["GITHUB_EVENT_NAME"], repo, os.environ)
+    if stages["model"] and os.getenv("FIXES") == "true":
+        test_environment(os.environ)
     key = signature(
         event,
         repo,
@@ -96,6 +136,8 @@ if __name__ == "__main__":
                 "REASONING",
                 "LIMIT",
                 "FIXES",
+                "PATCH_TEST",
+                "TEST_ENV",
                 "BUDGET",
                 "RULE",
                 "ORG",

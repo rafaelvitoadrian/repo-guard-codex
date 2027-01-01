@@ -117,3 +117,23 @@ jobs:
           persist-credentials: false
       - run: npm install --global @openai/codex@0.172.0-alpha.2
       - run: python -B tests/qualification/platforms.py
+  verify-archives:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: repo-guard-packages
+          path: ${{ runner.temp }}/archives
+      - name: Periksa ulang checksum dan revisi setelah pengunduhan
+        working-directory: ${{ runner.temp }}/archives
+        run: |
+          set -euo pipefail
+          test "$(cat REVISION)" = "$GITHUB_SHA"
+          sha256sum --check --strict SHA256SUMS.txt
+          unzip -tq ./*.zip
+          unzip -tq ./*.whl
+          cat SHA256SUMS.txt

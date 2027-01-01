@@ -1,4 +1,5 @@
 """Persetujuan lokal untuk membaca deklarasi Git pada setiap triase pilihan."""
+
 import json
 from datetime import datetime, timezone, timedelta
 
@@ -14,7 +15,12 @@ def registry():
     if not isinstance(entries, dict) or len(entries) > 12 or redact(entries) != entries:
         raise ValueError("Daftar sumber deployment tidak valid")
     for name, days in entries.items():
-        if safe_path(name) != name or not name.endswith(".json") or type(days) is not int or not 1 <= days <= 90:
+        if (
+            safe_path(name) != name
+            or not name.endswith(".json")
+            or type(days) is not int
+            or not 1 <= days <= 90
+        ):
             raise ValueError("Gunakan deklarasi Git JSON dengan usia 1–90 hari")
     return path, entries
 
@@ -33,9 +39,13 @@ def manage(args):
             name = safe_path(args.approve or args.revoke)
             if args.approve:
                 days = args.days if args.days is not None else 7
-                if (not name.endswith(".json") or name not in tree(commit("HEAD"))
-                        or redact(name) != name or not 1 <= days <= 90
-                        or len(set(entries) | {name}) > 12):
+                if (
+                    not name.endswith(".json")
+                    or name not in tree(commit("HEAD"))
+                    or redact(name) != name
+                    or not 1 <= days <= 90
+                    or len(set(entries) | {name}) > 12
+                ):
                     raise ValueError("Pilih hingga 12 berkas JSON Git, usia 1–90 hari")
                 entries[name] = days
             elif args.days is not None:
@@ -61,10 +71,16 @@ def approved(run, index):
             raise ValueError("Sumber deployment hilang atau terlalu besar")
         raw = blob(index[name])
         doc = json.loads(raw)
-        if not doc.get("environment") or not doc.get("observed_at") or not isinstance(doc.get("facts"), dict):
+        if (
+            not doc.get("environment")
+            or not doc.get("observed_at")
+            or not isinstance(doc.get("facts"), dict)
+        ):
             raise ValueError("Sumber memerlukan environment, observed_at dan facts")
         observed = datetime.fromisoformat(doc["observed_at"].replace("Z", "+00:00"))
-        if not observed.tzinfo or not timedelta() <= now - observed <= timedelta(days=days):
+        if not observed.tzinfo or not timedelta() <= now - observed <= timedelta(
+            days=days
+        ):
             raise ValueError("Waktu observasi kedaluwarsa atau tidak valid")
         for item in facts(raw, name, index[name][0], "git", run):
             item.update(revision=run["rev"], retrieved_at=now.isoformat())

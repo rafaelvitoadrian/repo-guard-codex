@@ -18,7 +18,7 @@ HOST = """<iframe title="Repo Guard" style="width:100%;height:100vh;border:none"
 window.addEventListener('message',async e=>{
  const msg=e.data;if(e.source!==frames[0]||!msg.method||!msg.id)return;
  const result=msg.method==="ui/initialize"?{protocolVersion:msg.params.protocolVersion,hostInfo:{name:"qa",version:"1"},hostCapabilities:{serverTools:{}},hostContext:{}}:await window.tool(msg.params);
- e.source.postMessage({jsonrpc:"2.0",id:msg.id,result},"*");
+ e.source?.postMessage({jsonrpc:"2.0",id:msg.id,result},"*");
 });
 </script>"""
 

@@ -1,4 +1,5 @@
 """Uji plugin di profil sementara pada runner Linux, macOS dan Windows."""
+
 import json
 import os
 from pathlib import Path
@@ -33,13 +34,20 @@ def main(folder):
             argv, cwd=work, env=env, input=stdin, encoding="utf8", timeout=90
         ).strip()
 
-    print(platform.platform(), sys.version, check("git", "--version"), check(codex, "--version"))
+    print(
+        platform.platform(),
+        sys.version,
+        check("git", "--version"),
+        check(codex, "--version"),
+    )
     archive = folder / "baseline.zip"
-    subprocess.check_call(["git", "archive", "v8.0.0", "-o", archive, ".agents", "plugins"], cwd=ROOT)
+    subprocess.check_call(
+        ["git", "archive", "v8.0.0", "-o", archive, ".agents", "plugins"], cwd=ROOT
+    )
     with zipfile.ZipFile(archive) as bundle:
         bundle.extractall(src)
     check(codex, "plugin", "marketplace", "add", src)
-    saved = None
+    original = saved = None
     for step, version in enumerate(("8.0.0", VERSION, "8.0.0", VERSION)):
         if step == 1:
             src.rename(folder / "previous")
@@ -55,9 +63,16 @@ def main(folder):
             (folder / "candidate").rename(folder / "clean-src")
             check(codex, "plugin", "marketplace", "add", folder / "clean-src")
         check(codex, "plugin", "add", "repo-guard@rafael-tools")
-        plugin, = json.loads(check(codex, "plugin", "list", "--json"))["installed"]
-        assert plugin["enabled"] and plugin["installed"] and plugin["version"] == version, plugin
-        script = home / "plugins/cache/rafael-tools/repo-guard" / version / "skills/review-repo/scripts/guard.py"
+        (plugin,) = json.loads(check(codex, "plugin", "list", "--json"))["installed"]
+        assert (
+            plugin["enabled"] and plugin["installed"] and plugin["version"] == version
+        ), plugin
+        script = (
+            home
+            / "plugins/cache/rafael-tools/repo-guard"
+            / version
+            / "skills/review-repo/scripts/guard.py"
+        )
 
         def cli(*args, **kw):
             return check(sys.executable, "-IB", script, *args, **kw)
@@ -68,12 +83,15 @@ def main(folder):
             assert "DEMO-RETENTION" in cli("show", saved.parent.name)
         cli("triage", "reports")
         if step == 0:
-            saved, = (work / ".git/repo-guard").glob("*/state.json")
+            (saved,) = (work / ".git/repo-guard").glob("*/state.json")
             original = saved.read_bytes()
         assert "Detail" in cli("dashboard", "--menu", stdin="q\n")
         dest = folder / f"out-{step}"
         cli("export", "latest", dest)
-        assert json.loads((dest / "report.json").read_bytes())["rows"][0]["status"] == "needs-review"
+        assert (
+            json.loads((dest / "report.json").read_bytes())["rows"][0]["status"]
+            == "needs-review"
+        )
         assert json.loads((dest / "results.sarif").read_bytes())["version"] == "2.1.0"
         print("PASS", version, "installed enabled, triase, dashboard dan ekspor")
     assert not check("git", "status", "--porcelain")

@@ -1,4 +1,5 @@
 """Dashboard WSGI baca-saja. Hanya operator lokal yang menulis ringkasan."""
+
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
@@ -26,16 +27,24 @@ def config(filename):
     if os.name == "posix" and path.parent.stat().st_mode & 0o077:
         raise ValueError("Direktori dashboard harus privat (0700)")
     projects = json.loads(local(path))
-    if not isinstance(projects, dict) or len(projects) > LIMIT or redact(projects) != projects:
+    if (
+        not isinstance(projects, dict)
+        or len(projects) > LIMIT
+        or redact(projects) != projects
+    ):
         raise ValueError("Periksa konfigurasi proyek")
     for name, p in projects.items():
-        if (not isinstance(p, dict) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name)
-                or set(p) - {"root", "readers", "days", "metrics"}
-                or not Path(p["root"]).is_absolute()
-                or type(p["days"]) is not int or not 1 <= p["days"] <= 90
-                or not isinstance(p["readers"], list)
-                or not all(isinstance(u, str) and u.strip() for u in p["readers"])
-                or type(p.get("metrics", False)) is not bool):
+        if (
+            not isinstance(p, dict)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name)
+            or set(p) - {"root", "readers", "days", "metrics"}
+            or not Path(p["root"]).is_absolute()
+            or type(p["days"]) is not int
+            or not 1 <= p["days"] <= 90
+            or not isinstance(p["readers"], list)
+            or not all(isinstance(u, str) and u.strip() for u in p["readers"])
+            or type(p.get("metrics", False)) is not bool
+        ):
             raise ValueError("Periksa kebijakan dashboard")
     db = path.with_suffix(".sqlite3")
     if db == path or db.is_symlink():
@@ -45,6 +54,7 @@ def config(filename):
 
 def identity(p):
     from .inputs import digest
+
     return digest(p["root"].encode())
 
 
@@ -57,13 +67,22 @@ def count(run):
 
 def metrics(run):
     from .lifecycle import stats
+
     usage = stats(run)
     durations = [m["duration_seconds"] for m in usage["model_panels"]]
-    values = {"reviews": 1, "failures": usage["failed"],
-              "tokens": usage["known_tokens"], "unknown": usage["unknown_usage"],
-              "seconds": sum(t for t in durations if t is not None),
-              "unknown_duration": durations.count(None), **count(run)}
-    if any(type(v) not in (float, int) or not math.isfinite(v) or v < 0 for v in values.values()):
+    values = {
+        "reviews": 1,
+        "failures": usage["failed"],
+        "tokens": usage["known_tokens"],
+        "unknown": usage["unknown_usage"],
+        "seconds": sum(t for t in durations if t is not None),
+        "unknown_duration": durations.count(None),
+        **count(run),
+    }
+    if any(
+        type(v) not in (float, int) or not math.isfinite(v) or v < 0
+        for v in values.values()
+    ):
         raise ValueError("Metrik tidak valid")
     return values
 
@@ -84,34 +103,58 @@ def update(filename, project, run=None, purge=False):
         p = projects[project]
         key = identity(p)
         cutoff = now - p["days"] * 86400
-        conn.execute("DELETE FROM reviews WHERE project=? AND (source!=? OR created<?)",
-                     (project, key, cutoff))
+        conn.execute(
+            "DELETE FROM reviews WHERE project=? AND (source!=? OR created<?)",
+            (project, key, cutoff),
+        )
         if not p.get("metrics"):
             conn.execute("UPDATE reviews SET metrics=NULL WHERE project=?", (project,))
         if run is None:
             return
-        if Path(git("rev-parse", "--show-toplevel").decode().strip()).resolve() != Path(p["root"]):
+        if Path(git("rev-parse", "--show-toplevel").decode().strip()).resolve() != Path(
+            p["root"]
+        ):
             raise ValueError("Repositori berbeda dari konfigurasi")
-        if (run["stage"] != "complete" or run.get("sensitive")
-                or not re.fullmatch(r"[0-9a-f]{40,64}", run["rev"])
-                or not re.fullmatch(r"\d{8}T\d{12}Z-[a-f0-9]{6}", run["id"])):
+        if (
+            run["stage"] != "complete"
+            or run.get("sensitive")
+            or not re.fullmatch(r"[0-9a-f]{40,64}", run["rev"])
+            or not re.fullmatch(r"\d{8}T\d{12}Z-[a-f0-9]{6}", run["id"])
+        ):
             raise ValueError("Pilih jurnal Git lengkap tanpa temuan sensitif")
-        created = datetime.strptime(run["id"].split("-")[0], "%Y%m%dT%H%M%S%fZ").replace(
-            tzinfo=timezone.utc).timestamp()
+        created = (
+            datetime.strptime(run["id"].split("-")[0], "%Y%m%dT%H%M%S%fZ")
+            .replace(tzinfo=timezone.utc)
+            .timestamp()
+        )
         if not cutoff <= created < now + 1:
             raise ValueError("Jurnal di luar masa retensi")
         values = json.dumps(metrics(run)) if p.get("metrics") else None
-        conn.execute("INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?,?)",
-                     (project, key, run["id"], created, now, run["rev"], json.dumps(count(run)), values))
+        conn.execute(
+            "INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?,?)",
+            (
+                project,
+                key,
+                run["id"],
+                created,
+                now,
+                run["rev"],
+                json.dumps(count(run)),
+                values,
+            ),
+        )
 
 
 def command(args):
     from . import runs
+
     try:
         run = runs.read(args.sync) if args.sync else None
         update(args.config, args.project, run, args.purge)
     except sqlite3.Error as e:
-        raise ValueError("Penyimpanan dashboard gagal. Periksa izin dan ruang disk.") from e
+        raise ValueError(
+            "Penyimpanan dashboard gagal. Periksa izin dan ruang disk."
+        ) from e
     print("Dashboard diperbarui")
 
 
@@ -125,7 +168,9 @@ def visible(filename, user, query):
     names = sorted(n for n, p in projects.items() if user in p["readers"])
     rows, total = [], Counter()
     if db.exists() and names:
-        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
+        with closing(
+            sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=2)
+        ) as conn:
             for name in names:
                 if project and project != name or detail and detail != name:
                     continue
@@ -135,18 +180,31 @@ def visible(filename, user, query):
                 if detail:
                     scope += " AND journal=?"
                     params += (journal,)
-                row = conn.execute("SELECT revision,synced,counts,journal" + scope +
-                                   " ORDER BY journal DESC LIMIT 1", params).fetchone()
+                row = conn.execute(
+                    "SELECT revision,synced,counts,journal"
+                    + scope
+                    + " ORDER BY journal DESC LIMIT 1",
+                    params,
+                ).fetchone()
                 if not row:
                     continue
                 revision, synced, counters, key = row
                 counts = json.loads(counters)
                 if status and not counts.get(status):
                     continue
-                rows.append((name, revision, datetime.fromtimestamp(synced, timezone.utc), counts, key))
+                rows.append(
+                    (
+                        name,
+                        revision,
+                        datetime.fromtimestamp(synced, timezone.utc),
+                        counts,
+                        key,
+                    )
+                )
                 if p.get("metrics"):
-                    for metric, in conn.execute("SELECT metrics" + scope +
-                                                " AND metrics IS NOT NULL", params):
+                    for (metric,) in conn.execute(
+                        "SELECT metrics" + scope + " AND metrics IS NOT NULL", params
+                    ):
                         total.update(json.loads(metric))
     return names, project, status, detail, rows, total
 
@@ -179,42 +237,77 @@ def render(data):
     names, project, status, detail, rows, total = data
 
     def field(key, title, options, current):
-        return f'<label>{title}<select name="{key}"><option value="">Semua</option>' + "".join(
-            f'<option{" selected" if item == current else ""}>{escape(item)}</option>'
-            for item in options) + "</select></label>"
+        return (
+            f'<label>{title}<select name="{key}"><option value="">Semua</option>'
+            + "".join(
+                f"<option{' selected' if item == current else ''}>{escape(item)}</option>"
+                for item in options
+            )
+            + "</select></label>"
+        )
 
     def counters(values):
-        return "<dl>" + "".join(
-            f"<div><dt>{escape(k)}</dt><dd>{v}</dd></div>" for k, v in values.items()) + "</dl>"
+        return (
+            "<dl>"
+            + "".join(
+                f"<div><dt>{escape(k)}</dt><dd>{v}</dd></div>"
+                for k, v in values.items()
+            )
+            + "</dl>"
+        )
 
     title = "Ringkasan laporan" if detail else "Review lintas repositori"
-    body = [f'<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" '
-            f'content="width=device-width,initial-scale=1"><title>{title} · Repo Guard</title>'
-            f'<style>{STYLE}</style><main><header>◈ REPO GUARD</header><h1>{title}</h1>']
+    body = [
+        f'<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" '
+        f'content="width=device-width,initial-scale=1"><title>{title} · Repo Guard</title>'
+        f"<style>{STYLE}</style><main><header>◈ REPO GUARD</header><h1>{title}</h1>"
+    ]
     if detail:
         body.append('<a href="?">← Semua proyek</a>')
     else:
-        body.extend(['<form method="get">', field("project", "Proyek", names, project),
-                     field("status", "Status", STATES, status),
-                     '<button>Terapkan</button><a href="?">Atur ulang</a></form>'])
+        body.extend(
+            [
+                '<form method="get">',
+                field("project", "Proyek", names, project),
+                field("status", "Status", STATES, status),
+                '<button>Terapkan</button><a href="?">Atur ulang</a></form>',
+            ]
+        )
     body.append("<section>")
     for name, revision, synced, counts, key in rows:
-        body.append(f"<article><h2>{escape(name)}</h2><code>{escape(revision if detail else revision[:12])}</code>"
-                    f"<time>Sinkronisasi {synced:%d %b %Y · %H:%M:%S} UTC</time>{counters(counts)}")
+        body.append(
+            f"<article><h2>{escape(name)}</h2><code>{escape(revision if detail else revision[:12])}</code>"
+            f"<time>Sinkronisasi {synced:%d %b %Y · %H:%M:%S} UTC</time>{counters(counts)}"
+        )
         if not detail:
-            body.append(f'<a href="?report={name}&amp;journal={escape(key)}">Lihat laporan {name} →</a>')
+            body.append(
+                f'<a href="?report={name}&amp;journal={escape(key)}">Lihat laporan {name} →</a>'
+            )
         body.append("</article>")
     if not rows:
-        body.append("<p>Belum ada laporan yang dapat ditampilkan. Periksa filter, masa berlaku atau izin akses.</p>")
+        body.append(
+            "<p>Belum ada laporan yang dapat ditampilkan. Periksa filter, masa berlaku atau izin akses.</p>"
+        )
     body.append("</section>")
     if total:
-        body.extend(["<aside><h2>Penggunaan selama retensi</h2>",
-                     "<p>Semua review berizin pada proyek yang ditampilkan. Durasi adalah jumlah waktu panel.</p>",
-                     counters({"Review": total["reviews"], "Sesi gagal atau batal": total["failures"],
-                               "Token tercatat": total["tokens"], "Tanpa data token": total["unknown"],
-                               "Detik tercatat": round(total["seconds"], 2),
-                               "Panel tanpa durasi": total["unknown_duration"],
-                               **{s: total[s] for s in STATES}}), "</aside>"])
+        body.extend(
+            [
+                "<aside><h2>Penggunaan selama retensi</h2>",
+                "<p>Semua review berizin pada proyek yang ditampilkan. Durasi adalah jumlah waktu panel.</p>",
+                counters(
+                    {
+                        "Review": total["reviews"],
+                        "Sesi gagal atau batal": total["failures"],
+                        "Token tercatat": total["tokens"],
+                        "Tanpa data token": total["unknown"],
+                        "Detik tercatat": round(total["seconds"], 2),
+                        "Panel tanpa durasi": total["unknown_duration"],
+                        **{s: total[s] for s in STATES},
+                    }
+                ),
+                "</aside>",
+            ]
+        )
     return "".join(body) + "</main></html>"
 
 
@@ -225,11 +318,35 @@ def application(environ, respond):
         code, text = "403 Forbidden", "Gunakan akses organisasi yang sah."
     else:
         try:
-            data = visible(os.environ["REPO_GUARD_DASHBOARD"], user, environ.get("QUERY_STRING", ""))
+            data = visible(
+                os.environ["REPO_GUARD_DASHBOARD"],
+                user,
+                environ.get("QUERY_STRING", ""),
+            )
             code, text = "200 OK", render(data)
-        except (KeyError, TypeError, ValueError, OSError, sqlite3.Error, RecursionError):
-            code, text = "503 Service Unavailable", "Dashboard tidak tersedia. Hubungi pengelola."
-    respond(code, [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store"),
-                   ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"),
-                   ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")])
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            OSError,
+            sqlite3.Error,
+            RecursionError,
+        ):
+            code, text = (
+                "503 Service Unavailable",
+                "Dashboard tidak tersedia. Hubungi pengelola.",
+            )
+    respond(
+        code,
+        [
+            ("Content-Type", "text/html; charset=utf-8"),
+            ("Cache-Control", "no-store"),
+            ("Referrer-Policy", "no-referrer"),
+            ("X-Content-Type-Options", "nosniff"),
+            (
+                "Content-Security-Policy",
+                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+            ),
+        ],
+    )
     return [text.encode()]

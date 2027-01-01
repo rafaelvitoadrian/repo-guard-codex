@@ -80,7 +80,7 @@ select{max-width:100%}
 const $=id=>document.getElementById(id), pending=new Map();
 let seq=0, collapsed=false, busy=false, current=null, ready=false, timer=null, origin=null;
 const labels={unlinked:'Belum terhubung',unavailable:'Review tidak tersedia',complete:'Proses selesai',incomplete:'Review belum lengkap',reviewing:'Sedang ditinjau',paused:'Dijeda',cancelled:'Dibatalkan',cancelling:'Membatalkan',queued:'Antrean',import:'Mengimpor'};
-function post(msg){window.parent.postMessage({jsonrpc:"2.0",...msg},origin&&origin!=="null"?origin:"*")}
+function post(msg){window.parent?.postMessage({jsonrpc:"2.0",...msg},origin&&origin!=="null"?origin:"*")}
 function rpc(method,params){
  return new Promise((resolve,reject)=>{
  const id=++seq,limit=setTimeout(()=>{pending.delete(id);reject(Error())},7000);
@@ -94,7 +94,7 @@ $("mode").onchange=()=>{$("action").textContent=$("mode").value?menu[Number($("m
 const fields=["ascii","reduced_motion","reminders"];
 const phases={queued:"Menunggu",reading:"Menerima bukti",connected:"Terhubung",reviewing:"Meninjau",
  processing:"Memproses",reported:"Dilaporkan",preparing:"Menyiapkan",isolating:"Mengisolasi",validating:"Memvalidasi",
- "expanded evidence":"Menambah bukti",running:"Berjalan",done:"Selesai",failed:"Gagal",cancelled:"Dibatalkan",
+ "expanded evidence":"Menambah bukti",fallback:"Beralih model",running:"Berjalan",done:"Selesai",failed:"Gagal",cancelled:"Dibatalkan",
  interrupted:"Terputus",unknown:"Tidak diketahui"};
 const verdicts={verified:"Terverifikasi",unsupported:"Ditolak","needs-review":"Perlu tinjauan",approve:"Disetujui",reject:"Ditolak"};
 const choose=$("component");

@@ -110,7 +110,10 @@ def privacy(args):
     from .metadata import redact
     from .reports import export
 
+    from .sources import check_current
+
     run = runs.read(args.run)
+    check_current(run)
     if run.get("mode") == "standalone":
         raise ValueError("Standalone triage permits offline metadata export only")
     if run.get("sensitive"):

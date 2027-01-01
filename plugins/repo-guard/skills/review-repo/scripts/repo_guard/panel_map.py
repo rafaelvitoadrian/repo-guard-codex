@@ -27,6 +27,7 @@ STATES = {
     "validating",
     "expanded evidence",
     "running",
+    "fallback",
     "done",
     "failed",
     "cancelled",

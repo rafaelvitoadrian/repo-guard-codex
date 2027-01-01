@@ -1,0 +1,22 @@
+# Pemeriksaan akhir v9
+
+- [ ] RG01 — Seluruh 25 Task telah diperiksa.
+- [ ] RG02 — Seluruh 50 acceptance criteria telah diverifikasi.
+- [ ] RG03 — Regression baseline v8 tetap berfungsi.
+- [ ] RG04 — Seluruh fitur baru memiliki pengujian.
+- [ ] RG05 — Independent review selesai.
+- [ ] RG06 — UI dan dashboard telah diuji.
+- [ ] RG07 — MCP dan plugin installation telah diuji.
+- [ ] RG08 — Patch generation dan verification telah diuji.
+- [ ] RG09 — Privacy dan permission tests lulus.
+- [ ] RG10 — CI/CD wajib berhasil.
+- [ ] RG11 — Performance benchmark selesai sesuai cakupan.
+- [ ] RG12 — Provider validation selesai sesuai cakupan.
+- [ ] RG13 — Cross-platform testing selesai sesuai dukungan.
+- [ ] RG14 — Upgrade dan rollback berhasil.
+- [ ] RG15 — Dokumentasi dan migration guide lengkap.
+- [ ] RG16 — Version consistency terverifikasi.
+- [ ] RG17 — Release artifacts terverifikasi.
+- [ ] RG18 — Tidak ada blocking regression.
+- [ ] RG19 — Jira sesuai kondisi implementasi aktual.
+- [ ] RG20 — Final release audit selesai.

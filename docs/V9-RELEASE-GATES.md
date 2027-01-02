@@ -8,7 +8,7 @@ Hasil yang bergantung pada SHA ditetapkan melalui [kualifikasi GitHub Actions](h
 
 Semua tiket Jira dan implementasi dicocokkan dalam checklist.
 
-## RG02 — Seluruh 50 acceptance criteria telah diverifikasi.
+## RG02 — Seluruh 50 kriteria ditinjau dan 38 kriteria wajib terverifikasi.
 
 38/38 kriteria wajib lulus. Empat kriteria opsional lulus dan delapan ditunda sesuai keputusan pemilik. Total 42/50 terverifikasi.
 

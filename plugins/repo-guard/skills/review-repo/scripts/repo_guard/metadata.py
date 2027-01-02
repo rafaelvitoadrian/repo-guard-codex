@@ -178,6 +178,37 @@ def fingerprints(rows, rev, effort):
     return rows
 
 
+def independent_decision(row):
+    """Only suppress with complete, independent, unanimous votes."""
+    votes = row.get("reviews", [])
+    distinct = {v.get("session") or v.get("actor", "").casefold() for v in votes}
+    if (
+        len(votes) < 2
+        or len(distinct) != len(votes)
+        or "" in distinct
+        or any(v.get("state", "done") != "done" or not v.get("evidence") for v in votes)
+    ):
+        return False
+    return all(v["verdict"] == row["status"] for v in votes)
+
+
+def decision_reason(row):
+    """Give the reason, without passing private evidence into SARIF."""
+    votes = row.get("reviews", [])
+    if not votes:
+        return "Belum ada putusan peninjau"
+    if len({v["verdict"] for v in votes}) > 1:
+        return "Peninjau berbeda pendapat"
+    if independent_decision(row):
+        if row["status"] == "unsupported":
+            return "Peninjau independen sepakat menolak temuan"
+        if row["status"] == "verified":
+            return "Peninjau independen mengonfirmasi temuan"
+    if row.get("conflicts"):
+        return "Konflik bukti deployment"
+    return "Bukti atau suara independen belum lengkap"
+
+
 def sarif(run):
     levels = {
         "critical": "error",
@@ -191,6 +222,7 @@ def sarif(run):
     from .outcomes import effective
 
     for row in run["rows"]:
+        reason = decision_reason(row)
         result = {
             "ruleId": row["rule"],
             "level": levels[effective(row)],
@@ -200,6 +232,7 @@ def sarif(run):
             "partialFingerprints": {"repoGuard/v1": row["id"]},
             "properties": {
                 "status": row["status"],
+                "decision_reason": reason,
                 "deployment": row.get("deployment", "unknown"),
                 "severity": effective(row),
                 "source_severity": row.get("source_severity", row["severity"]),
@@ -225,12 +258,12 @@ def sarif(run):
         }
         if row.get("cvss4"):
             result["properties"]["cvss_vector"] = row["cvss4"]["vector"]
-        if row["status"] == "unsupported" and len(row.get("reviews", [])) >= 2:
+        if row["status"] == "unsupported" and independent_decision(row):
             result["suppressions"] = [
                 {
                     "kind": "external",
                     "status": "accepted",
-                    "justification": "Independent reviewers did not support this report.",
+                    "justification": reason,
                 }
             ]
         if row["path"]:

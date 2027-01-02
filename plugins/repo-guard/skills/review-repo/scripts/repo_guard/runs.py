@@ -66,6 +66,9 @@ def writer(key):
             raise ValueError(
                 "Another writer is active. Use live or dashboard."
             ) from exc
+        if (directory / "state.json").is_file():
+            from .sources import check_current
+            check_current(read(directory.name, False))
         yield directory.name
 
 
@@ -172,7 +175,7 @@ def start(paths, ref, base, effort, pause=None, options=None):
 
     if any(
         getattr(options, k, None)
-        for k in ("deployment", "connector_export", "github_facts")
+        for k in ("deployment", "connector_export", "github_facts", "approved_deployment")
     ):
         run["declared_keys"] = sorted(
             {

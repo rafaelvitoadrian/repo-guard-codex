@@ -110,7 +110,10 @@ def privacy(args):
     from .metadata import redact
     from .reports import export
 
+    from .sources import check_current
+
     run = runs.read(args.run)
+    check_current(run)
     if run.get("mode") == "standalone":
         raise ValueError("Standalone triage permits offline metadata export only")
     if run.get("sensitive"):
@@ -172,10 +175,14 @@ def privacy(args):
     ):
         raise ValueError("Invalid privacy decision")
     walk(doc, {texts[i] for i in ids})
+    from .model_policy import expense
+
     doc["privacy"] = {
         "session": vote["session"],
         "masked": len(set(ids)),
         "usage": vote.get("usage"),
+        "actual_usd": vote.get("actual_usd"),
+        "estimated_usd": expense(args, vote.get("usage")),
     }
     path.mkdir(parents=True, mode=0o700)
     export(path, doc)
@@ -189,6 +196,24 @@ def privacy(args):
     print(path)
 
 
+def mark_reminder(event_id):
+    """Klaim satu perubahan secara atomik, termasuk penanda dari v8."""
+    directory = runs.root() / "reminders"
+    if directory.is_symlink() or directory.resolve() != directory.absolute():
+        raise ValueError("Expected private reminder directory")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if any(
+        (directory / digest((kind + " " + event_id).encode())).exists()
+        for kind in ("push", "pr")
+    ):
+        return False
+    try:
+        (directory / digest(("change " + event_id).encode())).touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
 def reminders(once, event=None, event_id=None):
     import time
 
@@ -199,13 +224,7 @@ def reminders(once, event=None, event_id=None):
             return
         if not event_id or len(event_id) > 256:
             raise ValueError("Provide a unique --event-id")
-        directory = runs.root() / "reminders"
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:
-            (directory / digest((event + " " + event_id).encode())).touch(
-                exist_ok=False
-            )
-        except FileExistsError:
+        if not mark_reminder(event_id):
             return
         print("Repo Guard · " + event + " · Periksa laporan sebelum merge.")
         return
@@ -239,7 +258,11 @@ def reminders(once, event=None, event_id=None):
                 and git("reflog", "show", "-1", "--format=%gs", ref).strip()
                 == b"update by push"
             ):
-                reminders(False, "push", ref + "@" + sha)
+                from argparse import Namespace
+                from .lifecycle import preferences
+
+                if preferences(Namespace(command="remind")):
+                    reminders(False, "push", sha)
         previous = now
 
 

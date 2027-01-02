@@ -88,6 +88,7 @@ def standalone(args, paths):
 def stats(run):
     from .broker import token_count
     from .capabilities import metrics
+    from .model_policy import total
 
     panels = run.get("panels", [])
     sessions = [
@@ -112,18 +113,39 @@ def stats(run):
             }
         ),
         "author_sessions_unpriced": sum(
-            a.get("source") == "model" for a in run.get("attempts", [])
+            a.get("source") == "model"
+            and a.get("actual_usd") is None
+            and a.get("estimated_usd") is None
+            for a in run.get("attempts", [])
         ),
-        "privacy_sessions_unpriced": len(run.get("privacy_checks", [])),
+        "privacy_sessions_unpriced": sum(
+            v.get("actual_usd") is None and v.get("estimated_usd") is None
+            for v in run.get("privacy_checks", [])
+        ),
         "decided": run.get("coverage", {}).get("decided"),
         "failed": sum(v.get("state") in ("failed", "cancelled") for v in sessions),
         "sessions": sum(s.get("rounds", 1) for s in sessions),
         "known_tokens": sum(c for c in counts if c is not None),
-        "unknown_usage": counts.count(None),
-        "estimated_usd_known_panels": sum(
-            p["estimated_usd"] for p in panels if "estimated_usd" in p
+        "known_cached_tokens": sum(
+            (v.get("usage") or {}).get("cached_input_tokens", 0) for v in sessions
         ),
-        "unpriced_panels": sum("estimated_usd" not in p for p in panels),
+        "unknown_cache": sum(
+            "cached_input_tokens" not in (v.get("usage") or {}) for v in sessions
+        ),
+        "unconfirmed_requests": sum(
+            a["result"] == "temporary" for v in sessions for a in v.get("requests", [])
+        ),
+        "actual_usd": total(sessions, "actual_usd"),
+        "estimated_usd": total(sessions, "estimated_usd"),
+        "unknown_usage": counts.count(None),
+        "estimated_usd_known_panels": (
+            sum(p["estimated_usd"] for p in panels if "estimated_usd" in p)
+            if any("estimated_usd" in p for p in panels)
+            else None
+        ),
+        "unpriced_panels": sum(
+            p.get("actual_usd") is None and "estimated_usd" not in p for p in panels
+        ),
         "patches": len(run.get("patch", {}).get("order", [])),
     }
 

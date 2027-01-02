@@ -1,7 +1,7 @@
 name: Qualify Repo Guard candidate
 on:
   push:
-    branches: ['release/repo-guard-8-candidate']
+    branches: ['main', 'release/repo-guard-8-candidate', 'release/repo-guard-9-candidate']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
           import unittest
           suite = unittest.defaultTestLoader.discover("tests")
           result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if not result.wasSuccessful() or result.skipped or result.testsRun < 120:
+          if not result.wasSuccessful() or result.skipped or result.testsRun < 163:
               raise SystemExit("Candidate requires the complete regression suite")
           PY
           python3 -IB tests/qualification/changes.py
@@ -101,3 +101,51 @@ jobs:
           path: ${{ runner.temp }}/release/
           retention-days: 7
           if-no-files-found: error
+  platforms:
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-26-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: npm install --global @openai/codex@0.172.0-alpha.2
+      - run: python -B tests/qualification/platforms.py
+      - name: Verifikasi MCP, plugin dan kompatibilitas jurnal lama
+        if: runner.os == 'Linux'
+        run: |
+          bash tests/smoke.sh
+          bash tests/upgrade.sh
+          git diff --exit-code
+          git diff --cached --exit-code
+      - name: Konfirmasi konfigurasi tanpa inferensi sebelum rilis
+        if: github.ref == 'refs/heads/release/repo-guard-9-candidate' && runner.os == 'Linux'
+        env:
+          ACTIVE: ${{ vars.REPO_GUARD_AI == 'true' }}
+        run: test "$ACTIVE" = false
+  verify-archives:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: repo-guard-packages
+          path: ${{ runner.temp }}/archives
+      - name: Periksa ulang checksum dan revisi setelah pengunduhan
+        working-directory: ${{ runner.temp }}/archives
+        run: |
+          set -euo pipefail
+          test "$(cat REVISION)" = "$GITHUB_SHA"
+          sha256sum --check --strict SHA256SUMS.txt
+          unzip -tq ./*.zip
+          unzip -tq ./*.whl
+          cat SHA256SUMS.txt

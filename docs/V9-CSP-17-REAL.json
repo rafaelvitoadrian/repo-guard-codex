@@ -1,0 +1,28 @@
+{
+  "mode": "REAL",
+  "version": "9.0.0-rc.1",
+  "revision": "1bba2350216acff1fdbce1ce840cb5cbb686cbbc",
+  "input_sha256": "f7e162a071842daec1b649a54126a7e91314bccee07ef2ac38a3605051f50409",
+  "provider": "codex",
+  "budget": 250000,
+  "passed": false,
+  "scenario": "approval",
+  "source": "db23c774f9e42aa6c3a46fe45cbcb825fe23fb2a",
+  "cli": "codex-cli 0.172.0-alpha.2",
+  "triage_seconds": 2.024,
+  "sessions": 1,
+  "independent": false,
+  "tokens": null,
+  "cached_input_tokens": null,
+  "cost_usd": null,
+  "panels": [
+    {
+      "stage": "finding",
+      "result": "needs-review",
+      "seconds": 1.678
+    }
+  ],
+  "triage_model": "unknown",
+  "export_consistent": true,
+  "duration_seconds": 2.196
+}

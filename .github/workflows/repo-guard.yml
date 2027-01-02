@@ -21,6 +21,7 @@ jobs:
       contents: read
     outputs:
       local: ${{ steps.decide.outputs.local }}
+      threshold: ${{ steps.decide.outputs.threshold }}
       trusted: ${{ steps.decide.outputs.trusted }}
       model: ${{ steps.decide.outputs.model }}
       key: ${{ steps.decide.outputs.key }}
@@ -35,6 +36,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           AI: ${{ vars.REPO_GUARD_AI }}
           THRESHOLD: ${{ vars.REPO_GUARD_FAIL_ON }}
+          SCHEDULE_THRESHOLD: ${{ vars.REPO_GUARD_SCHEDULE_FAIL_ON }}
+          PATCH_TEST: ${{ vars.REPO_GUARD_PATCH_TEST }}
+          TEST_ENV: ${{ vars.REPO_GUARD_TEST_ENV }}
           MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE }}
           INLINE: ${{ vars.REPO_GUARD_INLINE }}
           SUGGEST: ${{ vars.REPO_GUARD_SUGGEST }}
@@ -79,7 +83,7 @@ jobs:
           reports-dir: reports
           effort: deep
           min-confidence: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
-          fail-on: ${{ (needs.policy.outputs.model == 'true' || needs.policy.outputs.reuse == 'true') && 'off' || github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
+          fail-on: ${{ (needs.policy.outputs.model == 'true' || needs.policy.outputs.reuse == 'true') && 'off' || needs.policy.outputs.threshold || vars.REPO_GUARD_FAIL_ON || 'high' }}
           require-reports: ${{ vars.REPO_GUARD_REQUIRE_REPORTS || 'false' }}
       - name: Save report
         if: ${{ !cancelled() && steps.guard.outputs.report_sha256 != '' }}
@@ -169,7 +173,7 @@ jobs:
     env:
       PRIOR: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
       MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
-      THRESHOLD: ${{ github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
+      THRESHOLD: ${{ needs.policy.outputs.threshold || vars.REPO_GUARD_FAIL_ON || 'high' }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BASE: ${{ github.event.pull_request.base.sha || '' }}
       RG_REQUIRE_SEALED: 'true'
@@ -251,7 +255,7 @@ jobs:
     env:
       PRIOR: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
       MINIMUM: ${{ vars.REPO_GUARD_MIN_CONFIDENCE || 'any' }}
-      THRESHOLD: ${{ github.event_name == 'schedule' && vars.REPO_GUARD_SCHEDULE_FAIL_ON || vars.REPO_GUARD_FAIL_ON || 'high' }}
+      THRESHOLD: ${{ needs.policy.outputs.threshold || vars.REPO_GUARD_FAIL_ON || 'high' }}
       REVIEW_DIGEST: ${{ needs.reviewers.outputs.digest }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       BASE: ${{ github.event.pull_request.base.sha || '' }}
@@ -302,6 +306,14 @@ jobs:
             cd target
             python3 -IB ../trusted/plugins/repo-guard/skills/review-repo/scripts/guard.py restore "$RUNNER_TEMP/verified" "$REVIEW_DIGEST"
           fi
+      - name: Run opted-in isolated patch tests
+        if: vars.REPO_GUARD_FIXES == 'true' && (vars.REPO_GUARD_PATCH_TEST != '' || vars.REPO_GUARD_TEST_ENV != '')
+        working-directory: target
+        env:
+          PATCH_TEST: ${{ vars.REPO_GUARD_PATCH_TEST }}
+          TEST_ENV: ${{ vars.REPO_GUARD_TEST_ENV }}
+          TRUSTED: ${{ needs.policy.outputs.trusted }}
+        run: python3 -IB ../trusted/.github/guard_patch_test.py
       - name: Publish opted-in PR feedback
         if: github.event_name == 'pull_request' && vars.REPO_GUARD_INLINE == 'true'
         working-directory: target
@@ -316,7 +328,7 @@ jobs:
             python3 -IB "$cli" suggest-pr latest "$NUMBER" --panel-approved --publish > "$RUNNER_TEMP/suggestions.log"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: "!cancelled() && vars.REPO_GUARD_FIXES == 'true'"
+        if: success() && vars.REPO_GUARD_FIXES == 'true'
         with:
           name: fixes-${{ github.run_id }}
           path: ${{ runner.temp }}/patch-review

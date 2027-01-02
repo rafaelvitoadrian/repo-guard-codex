@@ -283,6 +283,8 @@ def display(run):
         print(
             f"\n{p['kind']}  {p['target']}  {p['result']}  {int(p.get('finished', time.time()) - p['started'])}s"
         )
+        if p.get("actual_usd") is not None:
+            print(f"  Aktual USD {p['actual_usd']:.8f}")
         if "estimated_usd" in p:
             print(f"  Estimasi USD {p['estimated_usd']:.6f}")
         for v in p["votes"]:
@@ -445,6 +447,11 @@ def plan(args, run, prepared=None):
                 run.get("change_effort"),
                 getattr(args, "rounds", 2),
                 getattr(args, "reasoning", None),
+                *(
+                    [getattr(args, "fast", False), getattr(args, "fallback", [])]
+                    if getattr(args, "fast", False) or getattr(args, "fallback", None)
+                    else []
+                ),
                 data,
                 binding(run) if kind == "patch" else None,
             ],
@@ -509,6 +516,9 @@ def plan(args, run, prepared=None):
         "provider": args.provider,
         "model": args.model,
         "isolated": args.isolated,
+        "requested_mode": "priority" if getattr(args, "fast", False) else "auto",
+        "fallback": getattr(args, "fallback", []),
+        "budget_usd": getattr(args, "budget_usd", None),
         "reservation": estimate,
         "budget": args.budget,
         "rates": [args.input_rate, args.output_rate]
@@ -595,6 +605,19 @@ def execute(args, run, work):
         raise ValueError("Choose 1..16 agents")
     if args.isolated and args.send:
         sandbox.check()
+    from copy import copy
+
+    from .model_policy import Admission, routes
+
+    args = copy(args)
+    args.admission = Admission(args, run)
+    if getattr(args, "fast", False) or getattr(args, "fallback", None):
+        print("Rute disetujui:", args.provider, " → ".join(routes(args)), flush=True)
+        if getattr(args, "fast", False):
+            print(
+                f"Priority Processing dapat dikenai tarif premium. Tarif maksimum input/output USD per juta {args.input_rate}/{args.output_rate}",
+                flush=True,
+            )
     tasks = []
     prior = [broker.token_count(v) for p in run.get("panels", []) for v in p["votes"]]
     prior.extend(
@@ -622,6 +645,7 @@ def execute(args, run, work):
         )
     root = runs.folder(run["id"])
     control = root / "control"
+    args.admission.control = control
     updates = SimpleQueue()
     # Round robin across findings. Only this thread writes the journal.
     pending = deque(

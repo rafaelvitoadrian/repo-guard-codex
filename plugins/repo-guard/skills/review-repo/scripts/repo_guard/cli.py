@@ -207,10 +207,28 @@ def parser():
     subs.add_parser("mcp", help="Local panel server over standard input/output")
     bind = subs.add_parser(
         "link-panel",
-        help="Share only counts for one selected local review with the panel",
+        help="Link counts for one local review. Optional anonymous component map.",
     )
     bind.add_argument("run", nargs="?", default="latest")
-    bind.add_argument("--disconnect", action="store_true")
+    org = subs.add_parser("organization", help="Sinkronkan ringkasan ke dashboard privat")
+    org.add_argument("config")
+    org.add_argument("project")
+    action = org.add_mutually_exclusive_group(required=True)
+    action.add_argument("--sync", metavar="RUN")
+    action.add_argument("--expire", action="store_true")
+    action.add_argument("--purge", action="store_true")
+    sources = subs.add_parser("deployment-sources", help="Kelola izin sumber deployment Git")
+    change = sources.add_mutually_exclusive_group()
+    change.add_argument("--approve", metavar="FILE")
+    change.add_argument("--revoke", metavar="FILE")
+    sources.add_argument("--days", type=int)
+    panel_mode = bind.add_mutually_exclusive_group()
+    panel_mode.add_argument("--disconnect", action="store_true")
+    panel_mode.add_argument(
+        "--map",
+        action="store_true",
+        help="Share component aliases, relations and agent metrics. Print legend locally.",
+    )
     controls = subs.add_parser("controls")
     controls.add_argument("inventory")
     controls.add_argument(
@@ -276,6 +294,7 @@ def parser():
         "--github-facts", action="append", default=[], metavar="OWNER/REPO@SHA:FILE"
     )
     triage.add_argument("--privacy-output", metavar="NEW_DIR")
+    triage.add_argument("--approved-deployment", action="store_true")
     triage.add_argument("--deployment", action="append", default=[])
     triage.add_argument("--connector-export", action="append", default=[])
     triage.add_argument("--tui", action="store_true")
@@ -372,6 +391,24 @@ def parser():
         )
         cmd.add_argument(
             "--output-rate", type=float, help="USD per million output tokens"
+        )
+    for cmd in (team, bulk, repeat, triage, review_ci):
+        cmd.add_argument(
+            "--fast",
+            action="store_true",
+            help="Priority Processing dengan tarif premium",
+        )
+        cmd.add_argument(
+            "--fallback",
+            action="append",
+            metavar="PENYEDIA:MODEL",
+            default=[],
+            help="Izinkan satu model cadangan per opsi, maksimal dua pada penyedia yang sama",
+        )
+        cmd.add_argument(
+            "--budget-usd",
+            type=float,
+            help="Batas penerimaan USD berdasarkan tarif maksimum",
         )
     reg = subs.add_parser(
         "regress", help="execute trusted tests in disposable checkouts"
@@ -597,10 +634,31 @@ def dispatch(p, args):
     cmd = args.command
     from . import lifecycle
 
+    isolated = getattr(args, "isolated", False)
+    sealed = getattr(args, "sealed", False)
+    if isolated or sealed:
+        if getattr(args, "provider", None) == "codex" and (
+            isolated or getattr(args, "send", False)
+        ):
+            raise ValueError(
+                "Codex CLI tidak mendukung --isolated atau pengiriman --sealed. "
+                "Gunakan penyedia API yang disetujui di Linux."
+            )
+        from .sandbox import require_linux
+
+        require_linux()
     if cmd in ("link-panel", "mcp"):
         from . import bridge
 
         return bridge.serve() if cmd == "mcp" else bridge.link(args)
+    if cmd == "organization":
+        from .organization import command
+        return command(args)
+    if cmd == "deployment-sources":
+        from .sources import manage
+        if not lifecycle.inside():
+            raise ValueError("Gunakan dalam repositori Git")
+        return manage(args)
     if cmd == "controls":
         from .declarations import compare
 
@@ -615,6 +673,18 @@ def dispatch(p, args):
         or getattr(args, "send", False)
     ):
         lifecycle.preferences(args)
+    if (
+        getattr(args, "fast", False)
+        or getattr(args, "fallback", None)
+        or getattr(args, "budget_usd", None) is not None
+    ):
+        from .broker import configure
+
+        configure(args)
+        if getattr(args, "privacy_output", None):
+            raise ValueError(
+                "Jalankan private-export secara terpisah dari panel dengan kebijakan biaya"
+            )
     if cmd == "publishable-sarif":
         from .delivery import checked_sarif
 
@@ -628,6 +698,11 @@ def dispatch(p, args):
             args.expand = True
             args.effort = "deep"
             args.radius = max(12, args.radius)
+        if args.approved_deployment and (
+            args.sealed or args.memory_mib is not None or args.retention != "journal"
+            or args.github_facts or args.connector_export or args.deployment or not lifecycle.inside()
+        ):
+            raise ValueError("Gunakan hanya sumber yang disetujui di jurnal Git lokal")
         if args.github_facts and args.sealed:
             raise ValueError("Connector reads are not supported in sealed mode")
         if args.privacy_output:

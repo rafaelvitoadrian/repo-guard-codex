@@ -1,0 +1,92 @@
+[
+  {
+    "order": 1,
+    "role": "triage",
+    "verdict": "verified",
+    "seconds": 8.971,
+    "input_tokens": 13854,
+    "cached_input_tokens": 0,
+    "output_tokens": 50
+  },
+  {
+    "order": 2,
+    "role": "independent-verifier",
+    "verdict": "verified",
+    "seconds": 5.451,
+    "input_tokens": 16652,
+    "cached_input_tokens": 0,
+    "output_tokens": 59
+  },
+  {
+    "order": 3,
+    "role": "evidence-reviewer",
+    "verdict": "verified",
+    "seconds": 11.135,
+    "input_tokens": 14208,
+    "cached_input_tokens": 0,
+    "output_tokens": 59
+  },
+  {
+    "order": 4,
+    "role": "author",
+    "verdict": "propose",
+    "seconds": 6.059,
+    "input_tokens": 14278,
+    "cached_input_tokens": 0,
+    "output_tokens": 45
+  },
+  {
+    "order": 5,
+    "role": "scope-reviewer",
+    "verdict": "approve",
+    "seconds": 7.587,
+    "input_tokens": 16823,
+    "cached_input_tokens": 0,
+    "output_tokens": 55
+  },
+  {
+    "order": 6,
+    "role": "regression-reviewer",
+    "verdict": "approve",
+    "seconds": 7.593,
+    "input_tokens": 14397,
+    "cached_input_tokens": 0,
+    "output_tokens": 66
+  },
+  {
+    "order": 7,
+    "role": "policy-reviewer",
+    "verdict": "approve",
+    "seconds": 6.199,
+    "input_tokens": 16826,
+    "cached_input_tokens": 0,
+    "output_tokens": 52
+  },
+  {
+    "order": 8,
+    "role": "scope-reviewer",
+    "verdict": "approve",
+    "seconds": 5.454,
+    "input_tokens": 14310,
+    "cached_input_tokens": 0,
+    "output_tokens": 59
+  },
+  {
+    "order": 9,
+    "role": "regression-reviewer",
+    "verdict": "approve",
+    "seconds": 7.98,
+    "input_tokens": 14325,
+    "cached_input_tokens": 0,
+    "output_tokens": 63
+  },
+  {
+    "order": 10,
+    "role": "policy-reviewer",
+    "verdict": "approve",
+    "seconds": 11.956,
+    "input_tokens": 14313,
+    "cached_input_tokens": 0,
+    "output_tokens": 64
+  }
+]

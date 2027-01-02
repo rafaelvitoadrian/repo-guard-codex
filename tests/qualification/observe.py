@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 
@@ -63,12 +64,25 @@ def collect(folder, mode):
         else None
     )
     requested = panel.get("model")
+    name_pattern = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,179}"
     for name in [*models, requested, panel["provider"]]:
+        pattern = name_pattern
+        if panel["provider"] == "gateway" and name != panel["provider"]:
+            pattern = rf"(?:[A-Za-z0-9][A-Za-z0-9._-]{{0,59}}/)?{name_pattern}"
         if name is not None and (
-            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,179}", name)
-            or re.search("^(sk-|gh[pousr]_|github_pat_)", name, re.IGNORECASE)
+            not re.fullmatch(pattern, name)
+            or re.search(r"(?:^|/)(sk-|gh[pousr]_|github_pat_)", name, re.IGNORECASE)
         ):
             raise ValueError("Unsafe provider or model identifier")
+    for amount in (panel.get("actual_usd"), panel.get("estimated_usd")):
+        if amount is not None and (
+            type(amount) not in (float, int) or not math.isfinite(amount) or amount < 0
+        ):
+            raise ValueError("Biaya tidak valid")
+    if panel.get("requested_mode", "auto") not in ("priority", "auto") or panel.get(
+        "reasoning"
+    ) not in (None, "low", "medium", "high"):
+        raise ValueError("Mode tidak valid")
     usages = [v.get("usage") or {} for v in votes]
     counts = [u.get(k) for u in usages for k in ("input_tokens", "output_tokens")]
     known = all(type(n) is int and n >= 0 for n in counts)
@@ -99,7 +113,21 @@ def collect(folder, mode):
         "failed_sessions": failures,
         "tokens": sum(counts) if known else None,
         "estimated_usd": panel.get("estimated_usd"),
-        "cost_usd": None,
+        "cost_usd": panel.get("actual_usd"),
+        "cached_tokens": sum(u["cached_input_tokens"] for u in usages)
+        if all(type(u.get("cached_input_tokens")) is int for u in usages)
+        else None,
+        "requested_mode": panel.get("requested_mode", "auto"),
+        "reported_modes": sorted(
+            {
+                a["actual_mode"]
+                for vote in votes
+                for a in vote.get("requests", [])
+                if a.get("actual_mode")
+                in ("priority", "default", "standard", "flex", "scale")
+            }
+        ),
+        "reasoning": panel.get("reasoning"),
         "cases": [
             {
                 "id": "demo-retention",

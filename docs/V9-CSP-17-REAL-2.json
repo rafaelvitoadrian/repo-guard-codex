@@ -1,0 +1,62 @@
+{
+  "mode": "REAL",
+  "version": "9.0.0-rc.1",
+  "revision": "1bba2350216acff1fdbce1ce840cb5cbb686cbbc",
+  "input_sha256": "f7e162a071842daec1b649a54126a7e91314bccee07ef2ac38a3605051f50409",
+  "provider": "codex",
+  "budget": 250000,
+  "passed": true,
+  "scenario": "approval",
+  "source": "504a64403ccebe058e96e38e72f2aefd3c22279e",
+  "stage": "complete",
+  "sessions": 10,
+  "access": "ready",
+  "cli": "codex-cli 0.172.0-alpha.2",
+  "tokens": 150558,
+  "cached_input_tokens": 0,
+  "cost_usd": null,
+  "independent": true,
+  "failed_records": 0,
+  "cancelled_records": 0,
+  "failure_categories": [],
+  "triage_exit": 0,
+  "triage_seconds": 26.235,
+  "panels": [
+    {
+      "stage": "finding",
+      "result": "verified",
+      "seconds": 25.76
+    },
+    {
+      "stage": "patch",
+      "result": "approve",
+      "seconds": 21.53
+    },
+    {
+      "stage": "patch",
+      "result": "approve",
+      "seconds": 25.571
+    }
+  ],
+  "triage_model": "unknown",
+  "export_consistent": true,
+  "triage_sessions": 3,
+  "triage_tokens": 44882,
+  "draft_exit": 0,
+  "draft_seconds": 54.586,
+  "original_preserved": true,
+  "regressions": [
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      0
+    ]
+  ],
+  "patch_sha256": "585874c3d7a4a7fee3440195539764626d8fffbd9885927f1f69e70aeb7c2ab7",
+  "rollback": true,
+  "tamper_detected": true,
+  "duration_seconds": 82.049
+}

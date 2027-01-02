@@ -1,6 +1,12 @@
 # Repo Guard untuk Codex
 
-**Repo Guard 8.0.0** · [Catatan rilis dan hasil uji](docs/RILIS-V8.md) · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
+**Repo Guard 9.0.0 · [Rilis stabil](https://github.com/rafaelvitoadrian/repo-guard-codex/releases/tag/v9.0.0)** · [Pemasangan dan migrasi](docs/V9-MIGRATION.md) · [Perubahan](CHANGELOG.md) · [Hasil tes](docs/V9-TEST-RESULTS.md) · [Batas rilis](docs/V9-BLOCKERS.md)
+
+Codex adalah penyedia utama untuk review dan usulan patch yang diizinkan. Impor dan triase lokal tetap dapat dipakai tanpa akun. Jalur API untuk CI terpisah dari login CLI. Pengujian Codex Desktop native, integrasi Hosted Claude Security, perbandingan lintas produk, mode prioritas dan validasi layanan API lain bersifat opsional. Baca [cakupan dan bukti](docs/RILIS-V9.md) sebelum mengaktifkan integrasi.
+
+Untuk menampilkan peta beralias, gunakan `repo-guard link-panel latest --map` di terminal privat setelah triase. Lihat [panel MCP](docs/V9-PANEL.md), [dashboard organisasi](docs/V9-DASHBOARD.md), [deployment dan inventaris](docs/V9-SOURCES.md), [kebijakan model](docs/V9-MODEL.md), [perubahan CI](docs/V9-CI.md) dan [benchmark](docs/V9-BENCHMARK.md). Fitur pengiriman tetap memerlukan persetujuan eksplisit.
+
+**Riwayat 8.0.0** · [Catatan rilis dan hasil uji](docs/RILIS-V8.md) · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
 
 Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa laporan keamanan yang sudah tersedia, dan meninjau patch tanpa mengubah kode asli. Implementasi ini independen dan tidak terhubung dengan Claude Security. Repo Guard tidak berburu kerentanan baru secara otomatis.
 
@@ -12,7 +18,7 @@ Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa lapora
 
 ### Panel percakapan dan pengaturan
 
-Setelah memasang plugin dan [CLI](docs/V8.md#instalasi-dan-migrasi-46-47) dari versi yang sama, buka terminal di proyek. Untuk menghubungkan satu review lokal yang telah kamu pilih, gunakan
+Setelah memasang plugin dan [CLI](docs/V9-MIGRATION.md) dari versi yang sama, buka terminal di proyek. Untuk menghubungkan satu review lokal yang telah kamu pilih, gunakan
 
 ```bash
 repo-guard triage reports
@@ -23,7 +29,7 @@ Buka **Repo Guard** di pemilih panel pada klien dengan dukungan [MCP Extensions]
 
 Jika panel belum muncul di klienmu, jalankan `repo-guard dashboard --follow` di terminal proyek. Layar akan menunggu jurnal pertama dan mengikuti review terbaru. `Ctrl+G` menyembunyikan isi atau menampilkannya lagi, `q` keluar. Tidak ada sesi model yang dimulai oleh kedua tampilan.
 
-[Lihat perubahan dari RC3 dan batas yang masih ada](docs/PROGRES-V8.md).
+[Lihat status pengujian dan batas rilis](docs/V9-PROGRESS.md).
 
 ### Memakai CLI dan CI tanpa sesi model
 
@@ -37,9 +43,9 @@ Kode keluar `0` berarti tidak ada entri yang memblokir perubahan. Kode `2` berar
 
 **Fitur model bersifat eksperimental.** Gunakan pratinjau sebelum memberi izin `--send`. Jika Codex menolak autentikasi, kuota atau akses dalam panel, Repo Guard menghentikan pengiriman antrean panel tersebut. Sesi yang berjalan bisa selesai. Lihat `stamp.verification` untuk membedakan sesi gagal dan dibatalkan. Jangan memakai panel yang belum lengkap untuk menyetujui patch. Di GitHub, biarkan `REPO_GUARD_AI` kosong atau `false` untuk menjalankan pemeriksaan lokal saja.
 
-### Mencoba v8
+### Mencoba v9
 
-Setelah [memasang CLI](docs/V8.md#instalasi-dan-migrasi-46-47), coba perintah ini di root proyek.
+Setelah [memasang CLI](docs/V9-MIGRATION.md), coba perintah ini di root proyek.
 
 ```bash
 repo-guard start "Jalankan Repo Guard"
@@ -56,7 +62,7 @@ repo-guard usage
 
 ## 1. Install di Codex
 
-Gunakan Codex CLI yang mendukung `codex plugin`, Git, dan Python 3.9+. Pastikan Git di terminalmu sudah punya akses baca ke repo ini. Untuk menguji v8 dari ZIP, gunakan petunjuk instalasi lokal. Instalasi dari GitHub mengikuti versi yang ada di branch utama.
+Gunakan Codex CLI yang mendukung `codex plugin`, Git, dan Python 3.9+. Pastikan Git di terminalmu sudah punya akses baca ke repo ini. Untuk memasang v9 dari ZIP, gunakan petunjuk instalasi lokal. Instalasi dari GitHub mengikuti versi yang ada di branch utama.
 
 **Instalasi pertama**
 
@@ -111,7 +117,7 @@ Jalankan Repo Guard
 - **Vulnerability Triage** — urutkan dan verifikasi temuan dalam laporan JSON atau SARIF.
 - **Suggest Patches** — siapkan usulan dari review terverifikasi di revisi yang sama.
 
-Untuk mencoba alur baru, langsung [tempel prompt v8](#prompt-siap-pakai). Jika menu tidak muncul, pilih skill `review-repo` dari menu `$`. Nama mode adalah instruksi percakapan. Kamu juga bisa langsung menggunakan satu prompt berikut.
+Untuk mencoba alur baru, langsung [tempel prompt v9](#prompt-siap-pakai). Jika menu tidak muncul, pilih skill `review-repo` dari menu `$`. Nama mode adalah instruksi percakapan. Kamu juga bisa langsung menggunakan satu prompt berikut.
 
 | Tujuan | Prompt |
 | --- | --- |
@@ -146,7 +152,7 @@ Tanpa Git, gunakan `triage reports` untuk metadata saja. Pilih `--retention resu
 ### Prompt siap pakai
 
 ```text
-Jalankan Repo Guard v8 di HEAD. Petakan arsitektur dan batas kepercayaan.
+Jalankan Repo Guard v9 di HEAD. Petakan arsitektur dan batas kepercayaan.
 Impor laporan JSON atau SARIF dari reports/ dan gunakan POLICY.md sebagai
 bukti bila tersedia. Periksa temuan lama yang masih relevan.
 Tunjukkan file yang akan dikirim untuk verifikasi lintas file.
@@ -174,7 +180,7 @@ Perintah ketiga menampilkan pratinjau. Periksa data sebelum menggunakan `--send`
 ```bash
 repo-guard triage reports --doc POLICY.md --source --radius 8 --effort auto --agents 3 --budget 200000 --live --send
 repo-guard show latest
-repo-guard export latest ./hasil-review-v8
+repo-guard export latest ./hasil-review-v9
 ```
 
 `--agents` membatasi paralelisme keseluruhan. Panel adaptif meminta tiga sampai lima suara per ID dan hanya mengambil keputusan bulat. `--budget` memakai estimasi token saat menerima pekerjaan, sehingga tagihan sesungguhnya bisa berbeda. Gunakan ID run yang dicetak bila ada beberapa review aktif. Pilih folder ekspor baru setiap kali.
@@ -289,7 +295,7 @@ Tandai `repo-guard patches latest --mark accepted` hanya setelah kamu meninjau d
 | `REPO_GUARD_AGENTS`, `REPO_GUARD_BUDGET`, `REPO_GUARD_REASONING` | Default 3 sesi paralel dan estimasi 200.000 token. Kosongkan reasoning untuk Anthropic. |
 | `REPO_GUARD_FORKS` dan `REPO_GUARD_BOTS` | Fork hanya menjalankan pemeriksaan lokal, atau ditolak dengan `deny`. Daftar login bot tepercaya dipisah koma. |
 | `REPO_GUARD_DRAFTS` | `true` mengikutkan draft PR. Default menunggu ready for review. |
-| `REPO_GUARD_SCHEDULE_FAIL_ON` | Ambang khusus jadwal, default mengikuti `REPO_GUARD_FAIL_ON`. |
+| `REPO_GUARD_SCHEDULE_FAIL_ON` | Ambang khusus jadwal dan pemicu manual v9, default mengikuti `REPO_GUARD_FAIL_ON`. |
 
 Job `metadata` memeriksa laporan di Git. Ketika review model aktif, job `reviewers` menentukan ambang menggunakan severity efektif. Job `reports` menggabungkan status pemeriksaan. Job `fixes` memeriksa SHA-256 laporan, kelengkapan dan commit sebelum memprosesnya. Kedua job model mewajibkan sandbox Linux. Gunakan `repo-guard review-pr latest 42` untuk melihat komentar dari run `ci-review --base ...` sebelum publikasi. Lihat [keluaran composite action](action.yml) termasuk `verdict`, `skipped`, `report_sha256`, `receipt` dan jumlah per severity.
 
@@ -315,7 +321,7 @@ Pemasangan plugin menyediakan skrip di dalam skill. Untuk mendapatkan perintah t
 ```bash
 python3 -m venv "$HOME/.venvs/repo-guard"
 source "$HOME/.venvs/repo-guard/bin/activate"
-python3 -m pip install --upgrade git+https://github.com/rafaelvitoadrian/repo-guard-codex.git
+python3 -m pip install --upgrade git+https://github.com/rafaelvitoadrian/repo-guard-codex.git@v9.0.0
 repo-guard --version
 ```
 
@@ -445,7 +451,7 @@ Mulai dengan plugin di sesi Codex baru. Untuk mengikuti contoh terminal, pasang 
 ### Dari laporan sampai patch
 
 ```text
-Jalankan Repo Guard v8 dengan Vulnerability Triage untuk reports/ di HEAD.
+Jalankan Repo Guard v9 dengan Vulnerability Triage untuk reports/ di HEAD.
 Gunakan POLICY.md jika tersedia. Tampilkan lokasi dan prasyarat deployment,
 minta penilaian severity terpisah untuk setiap reviewer, dan kelompokkan
 bukti yang sama. Tunjukkan progres review di sesi ini.

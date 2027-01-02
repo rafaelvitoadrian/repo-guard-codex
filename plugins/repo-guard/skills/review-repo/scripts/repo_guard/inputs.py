@@ -132,6 +132,10 @@ def sarif_record(item, loc, index, rule_props):
         if isinstance(entry.get("justification"), str)
         and entry["justification"].strip()
     ][:8]
+    if props.get("decision_reason"):
+        reasons.append(redact(clean(props["decision_reason"], 512)))
+    reasons.extend(redact(clean(v, 512)) for v in array(props.get("prior_reasons", []))[:8])
+    reasons = list(dict.fromkeys(reasons))[:8]
     anchor = item.get("partialFingerprints", {}).get(
         "primaryLocationLineHash"
     ) or item.get("fingerprints", {}).get("primaryLocationLineHash")
@@ -147,8 +151,10 @@ def sarif_record(item, loc, index, rule_props):
             props.get("tags"),
             [rule_props.get(k) for k in ("tags", "cwe", "cwe_id", "other_cwe_ids")],
         ],
-        "prior_reasons": reasons or props.get("prior_reasons", []),
-        "previous_status": props.get("previous_status") or props.get("status"),
+        "prior_reasons": reasons,
+        "previous_status": props.get("status")
+        if props.get("status") in ("verified", "unsupported")
+        else props.get("previous_status") or props.get("status"),
         "was_suppressed": bool(item.get("suppressions") or props.get("was_suppressed")),
         **{k: item.get("properties", {}).get(k) for k in ("impact", "recommendation")},
         "fingerprint": anchor,

@@ -10,7 +10,7 @@ import time
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, Event, Lock
 
 from . import broker, drafts, panel, runs, sandbox, trace_lines
 from .inputs import blob, commit, digest, git, local
@@ -95,6 +95,7 @@ def test(rev, argv, diff, timeout):
 class Ledger:
     def __init__(self, args, run):
         self.lock = Lock()
+        self.stopped = Event()
         self.slots = BoundedSemaphore(args.agents)
         self.args = args
         self.total = 0
@@ -104,18 +105,58 @@ class Ledger:
             attempts=list(run.get("attempts", [])),
         )
 
+        votes = [v for p in self.run.get("panels", []) for v in p["votes"]]
+        history = votes + [a for a in self.run["attempts"] if a["source"] == "model"]
+        history.extend(self.run.get("privacy_checks", []))
+        self.past = sum(broker.token_count(v) or 0 for v in history) + sum(
+            v.get("unconfirmed_reservation", 0) for v in votes if not v.get("reused")
+        )
+
     def take(self, data, count=1):
         with self.lock:
             estimate = broker.reserve(self.args, self.run, data, count)
             if self.args.budget is not None:
-                history = [
-                    v for p in self.run.get("panels", []) for v in p["votes"]
-                ] + [v for v in self.run.get("attempts", []) if v["source"] == "model"]
-                history.extend(self.run.get("privacy_checks", []))
-                past = sum(broker.token_count(v) or 0 for v in history)
-                if past + self.total + estimate > self.args.budget:
+                if self.past + self.total + estimate > self.args.budget:
+                    self.stopped.set()
                     raise ValueError("Wave budget exceeded")
             self.total += estimate
+            return estimate // count
+
+    def invoke(self, role, kind, data, args, notify, reserved):
+        # Pemanggil memegang satu slot sampai keputusan penghentian tercatat.
+        if self.stopped.is_set():
+            return dict(
+                actor=role,
+                state="cancelled",
+                verdict="needs-review",
+                evidence="Antrean dihentikan sebelum pengiriman",
+                usage={"input_tokens": 0, "output_tokens": 0},
+            )
+        try:
+            vote = panel.worker(role, kind, data, args, notify)
+        except broker.Rejected as exc:
+            vote = dict(
+                actor=role,
+                state="failed",
+                verdict="needs-review",
+                provider_error=exc.category,
+                evidence="Penyedia menolak permintaan",
+            )
+        except Exception:
+            self.stopped.set()
+            raise
+        if vote.get("provider_error"):
+            self.stopped.set()
+        if args.budget is not None:
+            reported = broker.token_count(vote)
+            with self.lock:
+                if reported is None:
+                    self.stopped.set()
+                else:
+                    self.total += reported - reserved
+                    if self.past + self.total > args.budget:
+                        self.stopped.set()
+        return vote
 
 
 def review(args, run, target, diff, items, context, result, ledger):
@@ -134,12 +175,12 @@ def review(args, run, target, diff, items, context, result, ledger):
     )
     if len(json.dumps(data)) > 48000:
         raise ValueError("Patch evidence too large")
-    ledger.take(data, 3)
+    reserved = ledger.take(data, 3)
     start = time.time()
 
     def rate(role):
         with ledger.slots:
-            return panel.worker(role, "patch", data, args, lambda _: None)
+            return ledger.invoke(role, "patch", data, args, lambda _: None, reserved)
 
     with ThreadPoolExecutor(max_workers=min(3, args.agents)) as reviewers:
         votes = list(reviewers.map(rate, panel.ROLES["patch"]))
@@ -160,6 +201,9 @@ def review(args, run, target, diff, items, context, result, ledger):
         "test": result,
         "timeline": [],
     }
+    if getattr(args, "input_rate", None) is not None:
+        p["rates"] = [args.input_rate, args.output_rate]
+    broker.account(p)
     return p
 
 
@@ -169,7 +213,7 @@ def unit(args, run, row, extra, files, argv, ledger):
     panels = []
     reasons = None
     for n in range(1, 3 if args.revise else 2):
-        if runs.stop_requested(run):
+        if ledger.stopped.is_set() or runs.stop_requested(run):
             break
         item = {
             "id": fid,
@@ -199,6 +243,9 @@ def unit(args, run, row, extra, files, argv, ledger):
                     before[path] = content.decode()
                 private = dict(run, input_flags=[])
                 with ledger.slots:
+                    if ledger.stopped.is_set():
+                        attempts.pop()
+                        break
                     edits = drafts.request(
                         private, args, row, before, reasons, item, ledger
                     )
@@ -305,6 +352,8 @@ def build(args, run, rows, extra, files):
             runs.checkpoint(run)
             if runs.stop_requested(run):
                 return 130
+            if ledger.stopped.is_set():
+                return 2
     if not accepted:
         return 3
     with tempfile.TemporaryDirectory() as tmp:
@@ -357,7 +406,11 @@ def build(args, run, rows, extra, files):
         ):
             combined["result"] = "needs-review"
         runs.checkpoint(run)
-        if combined["result"] != "approve" or commit("HEAD") != args.patch_head:
+        if (
+            ledger.stopped.is_set()
+            or combined["result"] != "approve"
+            or commit("HEAD") != args.patch_head
+        ):
             for fid in selected:
                 run.setdefault("patch_messages", {})[fid] = (
                     "Stale HEAD"

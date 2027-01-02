@@ -1,0 +1,35 @@
+{
+  "mode": "SIMULATED",
+  "version": "9.0.0-rc.1",
+  "revision": "1bba2350216acff1fdbce1ce840cb5cbb686cbbc",
+  "input_sha256": "f7e162a071842daec1b649a54126a7e91314bccee07ef2ac38a3605051f50409",
+  "provider": "codex",
+  "budget": 250000,
+  "passed": true,
+  "scenario": "rejection",
+  "source": "db23c774f9e42aa6c3a46fe45cbcb825fe23fb2a",
+  "triage_seconds": 0.516,
+  "sessions": 7,
+  "independent": true,
+  "tokens": 161,
+  "cached_input_tokens": null,
+  "cost_usd": null,
+  "panels": [
+    {
+      "stage": "finding",
+      "result": "verified",
+      "seconds": 0.147
+    },
+    {
+      "stage": "patch",
+      "result": "reject",
+      "seconds": 0.116
+    }
+  ],
+  "triage_model": "unknown",
+  "export_consistent": true,
+  "draft_seconds": 0.718,
+  "original_preserved": true,
+  "withheld": true,
+  "duration_seconds": 1.446
+}

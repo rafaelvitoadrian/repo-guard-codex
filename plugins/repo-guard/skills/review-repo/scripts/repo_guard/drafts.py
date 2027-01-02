@@ -97,7 +97,7 @@ def request(run, args, row, files, feedback, attempt, ledger=None):
     if not 10 <= args.timeout <= 900:
         raise ValueError("Invalid timeout")
     if ledger:
-        ledger.take(data)
+        reserved = ledger.take(data)
     else:
         broker.reserve(args, run, data, 1)
     if not args.send:
@@ -106,21 +106,28 @@ def request(run, args, row, files, feedback, attempt, ledger=None):
     if args.isolated:
         panel.sandbox.check()
     try:
-        vote = panel.worker(
+        params = (
             "author",
             "draft",
             data,
             args,
             lambda phase: print("draft", row["id"], phase, flush=True),
         )
+        vote = ledger.invoke(*params, reserved) if ledger else panel.worker(*params)
     except Exception as exc:
         raise ValueError("Draft provider unavailable") from exc
+    from .model_policy import expense
+
     attempt.update(
         usage=vote.get("usage"),
+        actual_usd=vote.get("actual_usd"),
+        estimated_usd=expense(args, vote.get("usage")),
         session=vote.get("session"),
         model=args.model,
         provider=args.provider,
     )
+    if vote.get("provider_error"):
+        attempt["provider_error"] = vote["provider_error"]
     if (
         vote["state"] != "done"
         or vote["verdict"] != "propose"

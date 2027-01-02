@@ -66,6 +66,9 @@ def prepare(args, run, row, data):
 def review(role, kind, data, args, notify):
     from .panel import worker
 
+    if hasattr(args, "admission"):
+        from .model_policy import review as worker
+
     if "extended" not in data and "related" not in data:
         return worker(role, kind, data, args, notify)
     from copy import copy
@@ -76,6 +79,7 @@ def review(role, kind, data, args, notify):
     choices = data.get("related", {})
     deadline = monotonic() + getattr(args, "timeout", 180)
     sessions = []
+    responses = []
     usage = {}
     rounds = getattr(args, "rounds", 2)
     widened = False
@@ -97,6 +101,13 @@ def review(role, kind, data, args, notify):
         if current is not None:
             current.timeout = max(1, int(deadline - monotonic()))
         answer = worker(role, kind, context, current, notify)
+        if answer["state"] == "cancelled":
+            # Putaran yang belum dikirim tidak menghapus tagihan putaran sebelumnya.
+            if not responses:
+                return dict(answer, rounds=0, session_ids=[], first_session=None)
+            answer["state"] = "failed"
+            break
+        responses.append(answer)
         sessions.append(answer.get("session"))
         if usage is not None and answer.get("usage"):
             for k, v in answer["usage"].items():
@@ -125,6 +136,17 @@ def review(role, kind, data, args, notify):
             verdict="needs-review",
             evidence="Independent session unavailable",
         )
+    if hasattr(args, "admission"):
+        from .model_policy import total
+
+        answer.update(
+            requests=[a for v in responses for a in v["requests"]],
+            actual_usd=total(responses, "actual_usd"),
+            unconfirmed_reservation=sum(
+                v["unconfirmed_reservation"] for v in responses
+            ),
+            unconfirmed_usd=sum(v.get("unconfirmed_usd", 0) for v in responses),
+        )
     answer.update(
         rounds=len(sessions),
         session_ids=sessions,
@@ -140,6 +162,9 @@ def declarations(args, run):
     paths = getattr(args, "deployment", [])
     exports = getattr(args, "connector_export", [])
     github = getattr(args, "github_facts", [])
+    if getattr(args, "approved_deployment", False):
+        from .sources import approved
+        return approved(run, tree(run["rev"]))
     if not paths and not exports and not github:
         return []
     index = tree(run["rev"])

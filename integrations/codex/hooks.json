@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -IB \"/ABSOLUTE/PATH/repo-guard-codex/integrations/codex/reminder.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

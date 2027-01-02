@@ -1,0 +1,22 @@
+name: Verifikasi tambahan macOS 15
+on:
+  push:
+    branches: ['qa/macos-15-95bb51f']
+    paths: ['.github/workflows/qa-macos-15.yml']
+permissions:
+  contents: read
+jobs:
+  platforms:
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 95bb51f75b7e476dd37459567a2a54b3e5323742
+          fetch-depth: 0
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "95bb51f75b7e476dd37459567a2a54b3e5323742"
+      - run: npm install --global @openai/codex@0.172.0-alpha.2
+      - run: python -B tests/qualification/platforms.py

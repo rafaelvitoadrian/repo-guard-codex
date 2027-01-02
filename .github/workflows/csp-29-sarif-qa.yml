@@ -101,13 +101,17 @@ jobs:
           for a in analyses:
               print('ANALYSIS',a['id'],a['results_count'],a['rules_count'],a.get('error'),a.get('warning'))
           observed=set()
+          ids={}
           for a in alerts:
               inst=a['most_recent_instance']
               if inst['commit_sha']!=sha or inst['ref']!=ref:
                   continue
               rule=a['rule']['id']
               observed.add(rule)
+              ids[rule] = a['number']
               print('OBSERVED',rule,a['number'],a['state'],inst['location']['path'],inst['location']['start_line'])
           print('MATRIX',sorted(observed))
-          assert {'CSP29-DEMO-'+k for k in ['VERIFIED','PENDING','HISTORY','PARTIAL']} <= observed
+          expected={'CSP29-DEMO-'+key:i for i,key in enumerate(['VERIFIED','UNSUPPORTED','PENDING','HISTORY','PARTIAL'],1)}
+          assert len(alerts)==5 and ids==expected and all(a['state']=='open' for a in alerts)
+          print('STABLE_IDS',len(ids))
           PY

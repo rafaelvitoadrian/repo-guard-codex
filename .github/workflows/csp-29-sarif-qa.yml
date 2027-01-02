@@ -71,7 +71,13 @@ jobs:
               args=['gh','api','repos/'+repo+'/code-scanning/'+path]
               if data is not None:
                   args+=['--method','POST','--input','-']
-              return json.loads(subprocess.check_output(args,input=json.dumps(data).encode() if data else None))
+              response=subprocess.run(args,input=json.dumps(data).encode() if data else None,capture_output=True)
+              if response.returncode:
+                  if path.startswith('analyses?') and b'no analysis found (HTTP 404)' in response.stderr:
+                      print('EMPTY_QA_BRANCH')
+                      return []
+                  raise RuntimeError(response.stderr.decode(errors='replace')[:350])
+              return json.loads(response.stdout)
           query=urllib.parse.urlencode({'ref':ref,'per_page':100})
           api('analyses?'+query)
           print('READ_OK')

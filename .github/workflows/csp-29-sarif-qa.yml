@@ -38,6 +38,7 @@ jobs:
                        'pending':['verified','unsupported'], 'history':[], 'partial':['verified']}[key]
               row['reviews'] = [dict(actor=str(i), verdict=v, evidence='demo') for i,v in enumerate(votes)]
               rows.append(row)
+          pathlib.Path(os.environ['RUNNER_TEMP'],'cases.json').write_text(json.dumps(rows))
           doc = metadata.sarif({'rows':rows})
           results = doc['runs'][0]['results']
           assert doc['version']=='2.1.0' and len(results)==5
@@ -57,7 +58,7 @@ jobs:
           doc['runs'][0]['automationDetails']={'id':'csp29-demo/'}
           pathlib.Path(os.environ['RUNNER_TEMP'],'demo.sarif').write_text(json.dumps(doc))
           PY
-      - name: Periksa akses baca dan kirim hanya matriks demo pada cabang QA
+      - name: Akhiri analisis QA dengan laporan kosong khusus kategori demo
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -82,6 +83,11 @@ jobs:
           api('analyses?'+query)
           print('READ_OK')
           raw=pathlib.Path(os.environ['RUNNER_TEMP'],'demo.sarif').read_bytes()
+          doc=json.loads(raw)
+          assert doc['runs'][0]['tool']['driver']['name']=='Repo Guard CSP29 QA'
+          assert doc['runs'][0]['automationDetails']['id']=='csp29-demo/'
+          doc['runs'][0]['results']=[]
+          raw=json.dumps(doc).encode()
           encoded=base64.b64encode(gzip.compress(raw)).decode()
           upload=api('sarifs',dict(commit_sha=sha,ref=ref,sarif=encoded))
           for _ in range(40):
@@ -94,24 +100,35 @@ jobs:
           for _ in range(15):
               analyses=[a for a in api('analyses?'+query) if a['commit_sha']==sha and a['tool']['name']=='Repo Guard CSP29 QA']
               alerts=[a for a in api('alerts?'+query) if a['tool']['name']=='Repo Guard CSP29 QA' and a['rule']['id'].startswith('CSP29-DEMO-')]
-              if analyses and len(alerts)>=4:
+              if analyses and not any(a['state']=='open' for a in alerts):
                   break
               time.sleep(4)
           assert analyses
           for a in analyses:
               print('ANALYSIS',a['id'],a['results_count'],a['rules_count'],a.get('error'),a.get('warning'))
-          observed=set()
-          ids={}
-          for a in alerts:
-              inst=a['most_recent_instance']
-              if inst['commit_sha']!=sha or inst['ref']!=ref:
-                  continue
-              rule=a['rule']['id']
-              observed.add(rule)
-              ids[rule] = a['number']
-              print('OBSERVED',rule,a['number'],a['state'],inst['location']['path'],inst['location']['start_line'])
-          print('MATRIX',sorted(observed))
-          expected={'CSP29-DEMO-'+key:i for i,key in enumerate(['VERIFIED','UNSUPPORTED','PENDING','HISTORY','PARTIAL'],1)}
-          assert len(alerts)==5 and ids==expected and all(a['state']=='open' for a in alerts)
-          print('STABLE_IDS',len(ids))
+          print('OPEN_QA',sum(a['state']=='open' for a in alerts))
+          assert all(a['results_count']==0 for a in analyses)
+          assert not any(a['state']=='open' for a in alerts)
+          PY
+      - name: Verifikasi laporan lokal dan putusan lima kasus yang sama
+        run: |
+          python3 -IB - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, 'plugins/repo-guard/skills/review-repo/scripts')
+          from repo_guard import reports, metadata
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          rows=json.loads((root/'cases.json').read_text())
+          run=dict(id='demo',rev='4d6534245bd78b43b6996ac590199ed764e887a1',effort='quick',inputs=['demo'],rows=rows)
+          for row in rows:
+              row['changed']=None
+          dest=root/'demo-local'
+          reports.export(dest,run)
+          triage=(dest/'TRIAGE.md').read_text().splitlines()
+          table=(dest/'REPORT.md').read_text().replace(chr(92),'').splitlines()
+          doc=json.loads((dest/'results.sarif').read_text())
+          assert doc['runs'][0]['results']==json.loads((root/'demo.sarif').read_text())['runs'][0]['results']
+          for row in rows:
+              assert any(row['id'] in line and row['status'] in line and metadata.decision_reason(row) in line for line in triage)
+              assert any(row['id'] in line and row['status'] in line for line in table)
+              print('REPORT_OK',row['rule'],row['status'],metadata.decision_reason(row))
           PY

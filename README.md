@@ -1,20 +1,141 @@
 # Repo Guard untuk Codex
 
-**Repo Guard 9.0.0 · [Rilis stabil](https://github.com/rafaelvitoadrian/repo-guard-codex/releases/tag/v9.0.0)** · [Pemasangan dan migrasi](docs/V9-MIGRATION.md) · [Perubahan](CHANGELOG.md) · [Hasil tes](docs/V9-TEST-RESULTS.md) · [Batas rilis](docs/V9-BLOCKERS.md)
+**v9.0.0** · [Unduh rilis stabil](https://github.com/rafaelvitoadrian/repo-guard-codex/releases/tag/v9.0.0) · [Upgrade dari v8](docs/V9-MIGRATION.md) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [GitHub Actions](#5-github-actions-dan-review-pr) · [Catatan rilis](docs/RILIS-V9.md)
+
+Pakai Repo Guard di Codex untuk meninjau perubahan Git, memetakan aliran data, memeriksa laporan JSON atau SARIF, dan menyiapkan usulan patch beserta tes regresi. Kamu bisa mulai dari perubahan lokal tanpa menyiapkan laporan. Repo Guard tidak mencari kerentanan baru secara otomatis.
+
+**Sudah terpasang?** Di kolom pesan Codex, ketik `@repo-guard`, pilih **Repo Guard** dari daftar plugin, lalu kirim pesan ini.
+
+```text
+Tampilkan menu Repo Guard dan status Git. Jangan ubah file atau mulai sesi model tambahan.
+```
+
+Jika `@` hanya menampilkan file, ketik `$` dan pilih skill **review-repo**, atau kirim `Jalankan Repo Guard`. [Lihat cara memilih plugin](#2-cara-menggunakan).
+
+## 1. Install di Codex
+
+Siapkan Git, Python 3.9+ dan Codex CLI yang mendukung `codex plugin`. Untuk memasang dari branch utama GitHub, jalankan langkah berikut sekali di terminal.
+
+```bash
+codex plugin marketplace add https://github.com/rafaelvitoadrian/repo-guard-codex.git
+codex plugin add repo-guard@rafael-tools
+codex plugin list --json
+```
+
+Cari `repo-guard` pada daftar plugin. Pastikan `installed` dan `enabled` bernilai `true`. Untuk memasang versi persis **9.0.0** dari ZIP atau memasang perintah terminal `repo-guard` dari wheel, ikuti [panduan pemasangan](docs/V9-MIGRATION.md). Wheel tidak diperlukan untuk memanggil plugin di Codex.
+
+Buka terminal di folder proyek yang ingin ditinjau, lalu mulai sesi baru.
+
+```bash
+codex
+```
+
+<details>
+<summary>Memperbarui plugin dari GitHub</summary>
+
+**Sudah memakai versi lama dari GitHub?** Jalankan perintah ini lalu buka sesi Codex baru.
+
+```bash
+codex plugin marketplace upgrade rafael-tools
+codex plugin add repo-guard@rafael-tools
+codex plugin list --marketplace rafael-tools
+```
+
+Pastikan `repo-guard@rafael-tools` berstatus `installed, enabled` dan periksa nomor versinya. Jika marketplace kamu berasal dari folder lokal, perbarui folder itu dengan `git pull --ff-only` atau ekstrak ZIP terbaru, lalu jalankan kembali `codex plugin add repo-guard@rafael-tools`.
+
+</details>
+
+<details>
+<summary>Instalasi lokal dari clone atau ZIP</summary>
+
+Buka terminal macOS atau Linux di folder berisi README ini, termasuk folder tersembunyi `.agents`. Pertahankan folder tersebut sebagai sumber marketplace.
+
+```bash
+codex plugin marketplace add "$PWD"
+codex plugin add repo-guard@rafael-tools
+```
+
+</details>
+
+Untuk memeriksa versi ini langsung dari root repo plugin tanpa menginstal, gunakan
+
+```bash
+python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py --version
+python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py start
+```
+
+## 2. Cara menggunakan
+
+| Tempat | Yang kamu ketik | Langkah berikutnya |
+| --- | --- | --- |
+| Kolom pesan Codex | `@repo-guard` | Pilih **Repo Guard** di daftar plugin. Nama yang muncul setelah dipilih bisa berbeda dari teks pencarian. |
+| Pemilih skill Codex | `$review-repo` | Pilih **review-repo** milik Repo Guard, lalu tulis permintaanmu. |
+| Percakapan biasa | `Jalankan Repo Guard` | Minta menu enam mode. Tambahkan nama mode untuk langsung memulai. |
+| Terminal | `repo-guard start` | Buka menu CLI setelah memasang wheel. Nama `repo-guard@rafael-tools` adalah ID instalasi plugin. |
+
+**Mengapa `@` hanya mencari file?** Pada [Codex CLI yang diuji untuk v9](https://github.com/openai/codex/blob/rust-v0.172.0-alpha.2/codex-rs/tui/src/bottom_pane/chat_composer.rs), pemilih baru (`mentions_v2`) mendukung plugin melalui `@`. Pada pemilih lama, cari plugin atau skill melalui `$`. Jika hasilnya kosong, cek `codex plugin list --json`, lalu buka sesi baru. Tampilan Codex Desktop native belum diverifikasi.
+
+### Coba di proyekmu
+
+Pilih **Repo Guard** dan kirim salah satu contoh berikut. Ganti lokasi laporan sesuai proyekmu.
+
+**Ada perubahan lokal**
+
+```text
+Scan Changes. Ringkas perubahan Git yang belum di-commit, termasuk file baru.
+Jelaskan dampaknya dan sarankan tes regresi. Jangan ubah file.
+```
+
+**Ada laporan dari CI**
+
+```text
+Vulnerability Triage. Baca reports/results.sarif dan cocokkan lokasi dengan revisi saat ini.
+Pisahkan bukti yang cukup dari temuan yang masih perlu diperiksa. Jangan terapkan patch.
+```
+
+**Ingin mencoba tanpa sesi Codex?** Setelah memasang wheel, jalankan dari root repositori yang berisi folder `reports/`.
+
+```bash
+repo-guard triage reports
+repo-guard show latest
+repo-guard dashboard --menu
+```
+
+Triase lokal tanpa `--send` tidak memerlukan login model. Untuk latihan dengan data sintetis, lihat [contoh tanpa laporan sendiri](#coba-tanpa-laporan-sendiri). Percakapan Codex memakai kuota akunmu.
+
+### Pilihan mode
+
+- **Scan Codebase** — review seluruh project yang dapat diakses.
+- **Scan Changes** — review branch, PR, commit, atau perubahan lokal.
+- **Threat Model** — pemetaan arsitektur, diagram Mermaid dan STRIDE.
+- **CI Review** — verifikasi temuan keamanan yang tersedia.
+- **Vulnerability Triage** — urutkan dan verifikasi temuan dalam laporan JSON atau SARIF.
+- **Suggest Patches** — siapkan usulan dari review terverifikasi di revisi yang sama.
+
+Untuk mencoba alur baru, langsung [tempel prompt v9](#prompt-siap-pakai). Jika menu tidak muncul, pilih skill `review-repo` dari menu `$`. Nama mode adalah instruksi percakapan. Kamu juga bisa langsung menggunakan satu prompt berikut.
+
+| Tujuan | Prompt |
+| --- | --- |
+| Review lengkap | Repo Guard Scan Codebase dengan effort deep. Petakan arsitektur, gunakan agen terpisah untuk triase dan verifikasi laporan yang ada, lalu siapkan patch dan tes regresi untuk temuan yang disepakati. |
+| Branch | Repo Guard Scan Changes untuk branch saat ini dibanding main. |
+| PR | Repo Guard CI Review untuk laporan di PR #42. |
+| Commit | Repo Guard Scan Changes untuk satu commit HEAD. |
+| Lokal | Repo Guard Scan Changes untuk perubahan lokal termasuk file baru. |
+| Desain | Repo Guard Threat Model. Buat diagram aliran data dan checklist kontrol. |
+| Laporan | Repo Guard CI Review. Verifikasi reports/results.sarif menggunakan dua agen independen. |
+| Lanjutkan | Repo Guard, lanjutkan review dari STATUS.md di folder yang saya pilih. Periksa dulu apakah revisi atau input berubah. |
+
+Ganti nomor PR dan lokasi laporan sesuai project. Tanpa laporan, review desain masih dapat berjalan. Jika agen verifikasi independen tidak tersedia, temuan tetap menunggu review dan patch tidak diterbitkan sebagai terverifikasi.
+
+## Panel, biaya, dan integrasi
 
 Codex adalah penyedia utama untuk review dan usulan patch yang diizinkan. Impor dan triase lokal tetap dapat dipakai tanpa akun. Jalur API untuk CI terpisah dari login CLI. Pengujian Codex Desktop native, integrasi Hosted Claude Security, perbandingan lintas produk, mode prioritas dan validasi layanan API lain bersifat opsional. Baca [cakupan dan bukti](docs/RILIS-V9.md) sebelum mengaktifkan integrasi.
 
 Untuk menampilkan peta beralias, gunakan `repo-guard link-panel latest --map` di terminal privat setelah triase. Lihat [panel MCP](docs/V9-PANEL.md), [dashboard organisasi](docs/V9-DASHBOARD.md), [deployment dan inventaris](docs/V9-SOURCES.md), [kebijakan model](docs/V9-MODEL.md), [perubahan CI](docs/V9-CI.md) dan [benchmark](docs/V9-BENCHMARK.md). Fitur pengiriman tetap memerlukan persetujuan eksplisit.
 
-**Riwayat 8.0.0** · [Catatan rilis dan hasil uji](docs/RILIS-V8.md) · [Migrasi dan batas v8](docs/V8.md) · [Instalasi](#1-install-di-codex) · [Contoh prompt](#2-cara-menggunakan) · [CLI dan dashboard](#3-cli-dan-dashboard) · [Review PR](#5-github-actions-dan-review-pr) · [Patch](#6-verifikasi-dan-patch)
-
-Repo Guard membantu kamu memetakan arsitektur, menilai kontrol, memeriksa laporan keamanan yang sudah tersedia, dan meninjau patch tanpa mengubah kode asli. Implementasi ini independen dan tidak terhubung dengan Claude Security. Repo Guard tidak berburu kerentanan baru secara otomatis.
-
 - **Plugin Codex** memandu review desain, koordinasi agen bila tersedia, verifikasi bukti, usulan perbaikan dan pengujian. Sesi ini memakai kuota Codex.
 - **CLI Python** mengimpor laporan, memeriksa lokasi di Git, menyimpan riwayat, membandingkan hasil dan memvalidasi patch. Perintah `triage`, `panel`, `batch`, `reverify`, `ci-review`, `private-export` dan `draft` memanggil model ketika memakai `--send`. Perintah `pr`, `hosted` tanpa `--sarif`, `review-pr --publish` dan `suggest-pr` memakai GitHub sesuai operasi.
 - **GitHub Action** membandingkan laporan yang masuk ke Git, memberi ringkasan di halaman run, dan menyediakan artefak bila runner tersedia.
-
-[Alur v8](#alur-v8) · [38 sasaran dan batas v7](docs/V7.md) · [Prompt lengkap](#dari-laporan-sampai-patch) · [Integrasi cloud](#provider-tambahan-dan-oidc) · [Provider dan biaya](#provider-biaya-dan-isolasi) · [Persetujuan patch](#tes-regresi-dan-persetujuan-patch) · [Integrasi](#gate-code-scanning-dan-oidc)
 
 ### Panel percakapan dan pengaturan
 
@@ -60,79 +181,9 @@ repo-guard usage
 
 [Panduan validasi v8](docs/VALIDASI-V8.md) mencakup tes model nyata, perbandingan dengan Claude Security pada SARIF yang sama dan bukti untuk keputusan rilis.
 
-## 1. Install di Codex
-
-Gunakan Codex CLI yang mendukung `codex plugin`, Git, dan Python 3.9+. Pastikan Git di terminalmu sudah punya akses baca ke repo ini. Untuk memasang v9 dari ZIP, gunakan petunjuk instalasi lokal. Instalasi dari GitHub mengikuti versi yang ada di branch utama.
-
-**Instalasi pertama**
-
-```bash
-codex plugin marketplace add https://github.com/rafaelvitoadrian/repo-guard-codex.git
-codex plugin add repo-guard@rafael-tools
-```
-
-**Sudah memakai versi lama dari GitHub?** Jalankan perintah ini lalu buka sesi Codex baru.
-
-```bash
-codex plugin marketplace upgrade rafael-tools
-codex plugin add repo-guard@rafael-tools
-codex plugin list --marketplace rafael-tools
-```
-
-Pastikan `repo-guard@rafael-tools` berstatus `installed, enabled` dan periksa nomor versinya. Jika marketplace kamu berasal dari folder lokal, perbarui folder itu dengan `git pull --ff-only` atau ekstrak ZIP terbaru, lalu jalankan kembali `codex plugin add repo-guard@rafael-tools`.
-
-<details>
-<summary>Instalasi lokal dari clone atau ZIP</summary>
-
-Buka terminal macOS atau Linux di folder berisi README ini, termasuk folder tersembunyi `.agents`. Pertahankan folder tersebut sebagai sumber marketplace.
-
-```bash
-codex plugin marketplace add "$PWD"
-codex plugin add repo-guard@rafael-tools
-```
-
-</details>
-
-Untuk memeriksa versi ini langsung dari root repo plugin tanpa menginstal, gunakan
-
-```bash
-python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py --version
-python3 -IB plugins/repo-guard/skills/review-repo/scripts/guard.py start
-```
-
-## 2. Cara menggunakan
-
-Buka sesi Codex baru di project kamu, lalu ketik
-
-```text
-Jalankan Repo Guard
-```
-
-### Pilihan mode
-
-- **Scan Codebase** — review seluruh project yang dapat diakses.
-- **Scan Changes** — review branch, PR, commit, atau perubahan lokal.
-- **Threat Model** — pemetaan arsitektur, diagram Mermaid dan STRIDE.
-- **CI Review** — verifikasi temuan keamanan yang tersedia.
-- **Vulnerability Triage** — urutkan dan verifikasi temuan dalam laporan JSON atau SARIF.
-- **Suggest Patches** — siapkan usulan dari review terverifikasi di revisi yang sama.
-
-Untuk mencoba alur baru, langsung [tempel prompt v9](#prompt-siap-pakai). Jika menu tidak muncul, pilih skill `review-repo` dari menu `$`. Nama mode adalah instruksi percakapan. Kamu juga bisa langsung menggunakan satu prompt berikut.
-
-| Tujuan | Prompt |
-| --- | --- |
-| Review lengkap | Repo Guard Scan Codebase dengan effort deep. Petakan arsitektur, gunakan agen terpisah untuk triase dan verifikasi laporan yang ada, lalu siapkan patch dan tes regresi untuk temuan yang disepakati. |
-| Branch | Repo Guard Scan Changes untuk branch saat ini dibanding main. |
-| PR | Repo Guard CI Review untuk laporan di PR #42. |
-| Commit | Repo Guard Scan Changes untuk satu commit HEAD. |
-| Lokal | Repo Guard Scan Changes untuk perubahan lokal termasuk file baru. |
-| Desain | Repo Guard Threat Model. Buat diagram aliran data dan checklist kontrol. |
-| Laporan | Repo Guard CI Review. Verifikasi reports/results.sarif menggunakan dua agen independen. |
-| Lanjutkan | Repo Guard, lanjutkan review dari STATUS.md di folder yang saya pilih. Periksa dulu apakah revisi atau input berubah. |
-
-Ganti nomor PR dan lokasi laporan sesuai project. Tanpa laporan, review desain masih dapat berjalan. Jika agen verifikasi independen tidak tersedia, temuan tetap menunggu review dan patch tidak diterbitkan sebagai terverifikasi.
-
 ## Alur v8
+
+[Catatan rilis v8](docs/RILIS-V8.md) · [Migrasi dan batas v8](docs/V8.md)
 
 [Panduan v8](docs/V8.md) · [Tes v8](tests/test_v8.py) · [38 sasaran v7](docs/V7.md) · [Tes v7](tests/test_v7.py) · [Riwayat v6](docs/V6.md) · [Pengaturan Actions](#otomatisasi-v8)
 

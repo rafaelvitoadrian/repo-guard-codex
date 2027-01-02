@@ -9,10 +9,10 @@ Kandidat pengujian pada [PR #4](https://github.com/rafaelvitoadrian/repo-guard-c
 | CSP-5 · Patch | 1 | 0 | 2/2 | [T1](V9-PATCH.md) |
 | CSP-4 · Model | 2 | 2 | 6/8 | [Matriks](V9-MODEL.md) |
 | CSP-2 · Benchmark | 3 | 1 | 6/8 | [Pengukuran](V9-REVIEW-SCALE.md) |
-| CSP-26 · CI | 4 | 1 | 9/10 | [Kontrak](V9-CI.md), [review](V9-REVIEW-MODEL-CI.md) |
-| **Total** | **18** | **7** | **41/50** | [Checklist](V9-CHECKLIST.csv) |
+| CSP-26 · CI | 5 | 0 | 10/10 | [Kontrak](V9-CI.md), [review](V9-REVIEW-MODEL-CI.md) |
+| **Total** | **19** | **6** | **42/50** | [Checklist](V9-CHECKLIST.csv) |
 
-Jira memiliki 18 Task Done dan tujuh In Progress berlabel blocked. Epic CSP-5 selesai dan lima Epic lainnya masih terbuka. Ke-25 Task memiliki komentar bukti. Tidak ada subtask atau perluasan baseline. Verifikasi melalui kueri proyek dan label tanggal 2 Januari. Kolom Commit di CSV menunjuk revisi implementasi atau bukti yang dapat ditelusuri. Setiap baris mempertahankan kedua kriteria Jira asli.
+Jira memiliki 19 Task Done dan enam In Progress berlabel blocked. Epic CSP-5 dan CSP-26 selesai, empat Epic masih terbuka. Ke-25 Task memiliki komentar bukti. Tidak ada subtask atau perluasan baseline. Verifikasi melalui kueri proyek dan label tanggal 2 Januari. Kolom Commit di CSV menunjuk revisi implementasi atau bukti yang dapat ditelusuri. Setiap baris mempertahankan kedua kriteria Jira asli.
 
 ## Riwayat verifikasi
 
@@ -23,5 +23,6 @@ Jira memiliki 18 Task Done dan tujuh In Progress berlabel blocked. Epic CSP-5 se
 5. [Prarilis RC1](https://github.com/rafaelvitoadrian/repo-guard-codex/releases/tag/v9.0.0-rc.1) diterbitkan pada db23c77. [Delapan job](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53242849083) lulus dan [aset terverifikasi](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53243250084).
 6. [CSP-17](V9-PATCH.md) berhenti saat triase pada sesi nyata pertama. Pembacaan batas akun mendapat HTTP 401. Pemeriksaan akses sebelum inferensi dan perbaikan pencatatan tersedia pada cabang kandidat sejak a9bd682. Aset RC1 tidak diubah.
 7. Percobaan baru yang disetujui pada 504a644 lulus. Sepuluh sesi Codex nyata, 150.558 token, 82,049 detik, dua regresi 1→0 dan rollback. Penolakan terpisah diuji secara sintetis. [Bukti](V9-PATCH.md).
+8. [CSP-29](V9-CI.md#csp-29--keterlihatan-triase) lulus pada layanan Code Scanning melalui GitHub Actions. Dua analisis QA menghasilkan lima nomor alert yang sama. Analisis penutup menyisakan nol alert QA terbuka.
 
 [Gate](V9-RELEASE-GATES.md) dengan bukti pada checkpoint ini berjumlah 10/20. Verifikasi ulang semua gate pada calon revisi stabil. Perbedaan yang masih terbuka tidak dikecualikan melalui keputusan teknis tim.

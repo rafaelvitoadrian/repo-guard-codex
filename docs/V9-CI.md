@@ -44,7 +44,28 @@ Acuan menandai sebagian hasil yang tidak tervalidasi sebagai suppressed dan menc
 | suppression historis | was_suppressed dan prior_reasons, tanpa keputusan otomatis | riwayat tetap tersedia | tidak disembunyikan pada metadata |
 | bukti tidak lengkap | belum diputuskan, alasan dicatat | perlu review | panel, lokasi hilang dan cakupan parsial ditolak |
 
-Revisi, digest, cakupan dan privasi diperiksa sebelum publikasi di main yang diaktifkan secara eksplisit. **BLOCKED** untuk observasi di layanan GitHub. Pembacaan `GET /repos/rafaelvitoadrian/repo-guard-codex/code-scanning/analyses?per_page=1` menghasilkan HTTP 403 pada integrasi. Tes lokal menguji berkas sebelum unggahan. Belum ada bukti tampilan atau deduplikasi di layanan.
+Revisi, digest, cakupan dan privasi diperiksa sebelum publikasi di main yang diaktifkan secara eksplisit.
+
+### Observasi GitHub Code Scanning · 2 Januari 2027 UTC
+
+Kedua kriteria CSP-29 lulus. Integrasi awal menerima HTTP 403 saat membaca analisis. GitHub Actions pada cabang `qa/csp-29-sarif-4d65342` memakai izin bawaan job `contents: read` dan `security-events: write` untuk uji terbatas. Tidak ada perubahan izin akun, kebijakan main, atau pengaturan repositori. Observasi dilakukan melalui API Code Scanning, tanpa pemeriksaan visual antarmuka.
+
+[Workflow QA](https://github.com/rafaelvitoadrian/repo-guard-codex/blob/d1ffff439aa9ea9f7b2d87247485ef29c3d423d3/.github/workflows/csp-29-sarif-qa.yml) memakai eksportir pada [4d65342](https://github.com/rafaelvitoadrian/repo-guard-codex/commit/4d6534245bd78b43b6996ac590199ed764e887a1). Data sintetis berasal dari lima aturan berbeda pada `tests/fixture/sample.py:3`. Setiap masukan digandakan, lalu digabung berdasarkan identitas menjadi satu entri per aturan. Suara peninjau disimulasikan. Untuk mengamati perlakuan GitHub tanpa penyaringan panel, hanya nama alat dan kategori analisis yang dikhususkan sebagai `Repo Guard CSP29 QA` dan `csp29-demo/`. Array hasil yang diunggah sama dengan keluaran lokal `results.sarif`. Jalur produksi tidak diubah.
+
+| Kasus | REPORT.md dan TRIAGE.md | Suppression SARIF 2.1.0 | Impor ulang | Alert API pada dua analisis |
+|---|---|---|---|---|
+| VERIFIED | verified, peninjau sepakat | Tidak | needs-review | 1 · open |
+| UNSUPPORTED | unsupported, penolakan bulat | external accepted | needs-review | 2 · open |
+| PENDING | needs-review, suara berbeda | Tidak | needs-review | 3 · open |
+| HISTORY | needs-review, riwayat dipertahankan | Tidak diberlakukan lagi | needs-review, alasan arsip ada | 4 · open |
+| PARTIAL | needs-review, satu suara | Tidak | needs-review | 5 · open |
+
+Semua ID, putusan sebelumnya dan alasan dipertahankan saat impor ulang. Hasil yang belum diputuskan tetap terlihat. GitHub menampilkan alert terbuka bahkan untuk penolakan bulat yang ditandai suppressed. Karena itu gunakan hasil `publishable-sarif --panel` untuk panel produksi. Jalur ini menyaring unsupported serta menolak panel yang belum lengkap. Simpan laporan lokal agar alasan tetap dapat diperiksa.
+
+- [Persiapan awal](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53273351085) berhenti sebelum unggahan karena cabang baru belum memiliki analisis. Workflow berikutnya mengizinkan respons 404 khusus `no analysis found` sebagai daftar awal kosong.
+- [Analisis 2530085078](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53273415697/job/164979165704) memproses lima hasil dari lima aturan. Audit independen mengonfirmasi lima status open.
+- [Analisis 2530087516](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53273520519/job/164979496088) mengirim ulang data identik pada commit QA berikutnya. Kelima nomor alert tetap sama tanpa duplikasi. Perpindahan baris dan beberapa lokasi diuji terpisah di [tes lokal](https://github.com/rafaelvitoadrian/repo-guard-codex/blob/4d6534245bd78b43b6996ac590199ed764e887a1/tests/test_ci_v9.py).
+- [Analisis penutup 2530089100](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53273598887/job/164979740504) mengirim nol hasil untuk kategori dan cabang QA yang sama. API mencatat nol alert QA terbuka. Langkah akhir memeriksa lima baris laporan lokal beserta alasan dan kesetaraan hasil SARIF.
 
 ## CSP-30 · Profil tes pilihan
 

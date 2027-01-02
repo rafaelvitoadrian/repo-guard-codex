@@ -6,7 +6,7 @@
   Jira, implementasi dan dua kriteria per tiket telah dicocokkan di V9-CHECKLIST.csv.
 
 - [ ] RG02 — Seluruh 50 acceptance criteria telah diverifikasi.
-  41/50. Masih ada 9 kriteria yang memerlukan bukti eksternal.
+  42/50. Masih ada 8 kriteria yang memerlukan bukti eksternal.
 
 - [x] RG03 — Regression baseline v8 tetap berfungsi.
   120 nama tes acuan dipertahankan, termasuk T1–T7. Lihat V9-TEST-RESULTS.md.
@@ -57,7 +57,7 @@
   Belum ada regresi terbuka yang diketahui. Audit ulang pada revisi lengkap setelah uji eksternal.
 
 - [x] RG19 — Jira sesuai kondisi implementasi aktual.
-  Seluruh Task memiliki komentar bukti. 18 Done dan 7 In Progress berlabel blocked pada 2 Januari UTC.
+  Seluruh Task memiliki komentar bukti. 19 Done dan 6 In Progress berlabel blocked pada 2 Januari UTC.
 
 - [ ] RG20 — Final release audit selesai.
   Audit stabil menunggu seluruh bukti dan keputusan cakupan resmi.

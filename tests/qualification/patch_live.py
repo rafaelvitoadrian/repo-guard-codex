@@ -17,6 +17,7 @@ SCRIPTS = HERE.parents[1] / "plugins/repo-guard/skills/review-repo/scripts"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SCRIPTS))
 
+from codex_access import check as check_access
 from observe import REPORT, REVISION, collect
 from prepare import prepare
 from repo_guard import __version__, broker, patches, runs, sandbox
@@ -28,6 +29,15 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def begin_stage(result, stage):
+    # Jangan tampilkan saldo tahap sebelumnya sebagai total bila proses terputus.
+    result.update(
+        stage=stage, sessions=None, tokens=None, cached_input_tokens=None,
+        cost_usd=None, independent=None, failed_records=None,
+        cancelled_records=None, failure_categories=None,
+    )
+
+
 def metrics(run, result):
     records = [v for p in run["panels"] for v in p["votes"]]
     records.extend(run.get("attempts", []))
@@ -36,15 +46,25 @@ def metrics(run, result):
     sessions = [v["session"] for v in records if v.get("session")]
     result.update(
         sessions=len(sessions),
-        independent=len(set(sessions)) == len(records),
-        tokens=sum(tokens) if None not in tokens else None,
-        cached_input_tokens=sum(cached) if None not in cached else None,
+        failed_records=sum(v.get("state") == "failed" for v in records),
+        cancelled_records=sum(v.get("state") == "cancelled" for v in records),
+        failure_categories=sorted({
+            v.get("provider_error") if v.get("provider_error") in (
+                "auth", "access", "quota", "temporary", "budget", "request", "timeout"
+            ) else "unknown"
+            for v in records if v.get("state") == "failed"
+        }),
+        independent=bool(records) and len(set(sessions)) == len(records),
+        tokens=sum(tokens) if tokens and None not in tokens else None,
+        cached_input_tokens=sum(cached) if cached and None not in cached else None,
         cost_usd=None,
         panels=[
             {
                 "stage": p["kind"],
-                "result": p["result"],
-                "seconds": round(p["finished"] - p["started"], 3),
+                "result": p.get("result"),
+                "seconds": round(p["finished"] - p["started"], 3)
+                if p.get("finished") is not None and p.get("started") is not None
+                else None,
             }
             for p in run["panels"]
         ],
@@ -65,6 +85,9 @@ def exercise(args, temp, result):
     os.environ.pop("REPO_GUARD_HOME", None)
     sandbox.check()
     if args.live:
+        result.update(stage="access", sessions=0, access="unknown")
+        for key in ("OPENAI_API_KEY", "CODEX_API_KEY"):
+            os.environ.pop(key, None)
         version = subprocess.check_output(["codex", "--version"], timeout=15, text=True).strip()
         require(re.fullmatch(r"codex-cli [0-9][0-9.a-zA-Z+-]{0,64}", version), "Versi CLI")
         result["cli"] = version
@@ -72,6 +95,8 @@ def exercise(args, temp, result):
             ["codex", "login", "status"], check=True, timeout=15,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
+        result["access"] = check_access()
+        require(result["access"] == "ready", "Akses Codex belum terverifikasi")
     else:
         sys.path.insert(0, str(HERE.parent))
         from test_v6 import REVIEWER
@@ -100,15 +125,17 @@ def exercise(args, temp, result):
     def invoke(*command):
         return subprocess.run(
             [sys.executable, "-IB", str(SCRIPTS / "guard.py"), *command],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, timeout=1500,
         ).returncode
 
     common = ["--agents", "1", "--rounds", "1", "--budget", str(args.budget),
               "--provider", "codex", "--send"]
     start = time.monotonic()
+    begin_stage(result, "triage")
     code = invoke("triage", "reports/retention.sarif", "--source", "--doc",
                   "POLICY.md", *common)
+    result["triage_exit"] = code
     result["triage_seconds"] = round(time.monotonic() - start, 3)
     folder = runs.folder("latest")
     run = runs.read("latest")
@@ -124,11 +151,14 @@ def exercise(args, temp, result):
         "Triase belum lengkap atau kuota tidak cukup",
     )
     start = time.monotonic()
+    result.update(triage_sessions=result["sessions"], triage_tokens=result["tokens"])
+    begin_stage(result, "draft")
     code = invoke(
         "draft", "latest", "--evidence", "POLICY.md", "--verify-patches",
         "--test-json", '["python3","-m","unittest","test_policy"]',
         "--max-output", "4096", *common,
     )
+    result["draft_exit"] = code
     result["draft_seconds"] = round(time.monotonic() - start, 3)
     run = runs.read("latest")
     metrics(run, result)
@@ -158,6 +188,7 @@ def exercise(args, temp, result):
         and run["panels"][-2]["target"] == "patch:" + run["rows"][0]["id"],
         "Tahap persetujuan tidak lengkap",
     )
+    result["stage"] = "integrity"
     runs.require_approval(run)
     require(runs.bundle_files(bundle) == run["patch"]["files"], "Digest patch berbeda")
     result["regressions"] = [
@@ -213,7 +244,7 @@ def main():
                     exercise(args, Path(folder), result)
                 finally:
                     os.chdir(cwd)
-            result["passed"] = True
+            result.update(passed=True, stage="complete")
         except (ValueError, TypeError, KeyError, OSError, IndexError, subprocess.SubprocessError):
             print("Validasi T1 dihentikan. Periksa tahap terakhir di JSON.", file=sys.stderr)
         finally:

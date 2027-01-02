@@ -1,0 +1,107 @@
+name: CSP-29 · Observasi SARIF sintetis
+on:
+  push:
+    branches: [qa/csp-29-sarif-4d65342]
+    paths: [.github/workflows/csp-29-sarif-qa.yml]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  synthetic:
+    if: github.repository == 'rafaelvitoadrian/repo-guard-codex' && github.ref == 'refs/heads/qa/csp-29-sarif-4d65342'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 4d6534245bd78b43b6996ac590199ed764e887a1
+          persist-credentials: false
+      - name: Matriks SARIF lokal dan impor ulang tanpa layanan model
+        run: |
+          python3 -IB - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, 'plugins/repo-guard/skills/review-repo/scripts')
+          from repo_guard import metadata, inputs
+          cases = ['verified','unsupported','pending','history','partial']
+          rows = []
+          for key in cases:
+              rule = 'CSP29-DEMO-' + key.upper()
+              data = dict(rule=rule, path='tests/fixture/sample.py', line=3, severity='low')
+              if key == 'history':
+                  data.update(was_suppressed=True, prior_reasons=['Arsip sintetis'])
+              parsed = inputs.parse(json.dumps([data,data]).encode(), 'demo')
+              row, = inputs.merge(metadata.fingerprints(parsed, None, 'quick'))
+              assert row['count'] == 2
+              row['location_check'] = 'line-present'
+              row['status'] = key if key in ('unsupported','verified') else 'needs-review'
+              votes = {'verified':['verified']*3, 'unsupported':['unsupported']*3,
+                       'pending':['verified','unsupported'], 'history':[], 'partial':['verified']}[key]
+              row['reviews'] = [dict(actor=str(i), verdict=v, evidence='demo') for i,v in enumerate(votes)]
+              rows.append(row)
+          doc = metadata.sarif({'rows':rows})
+          results = doc['runs'][0]['results']
+          assert doc['version']=='2.1.0' and len(results)==5
+          assert [bool(r.get('suppressions')) for r in results] == [False,True,False,False,False]
+          back = inputs.merge(metadata.fingerprints(inputs.parse(json.dumps(doc).encode(),'roundtrip'),None,'quick'))
+          assert len(back)==5 and all(r['status']=='needs-review' for r in back)
+          for item in results:
+              r, = [x for x in back if x['rule']==item['ruleId']]
+              props=item['properties']
+              assert r['id']==item['partialFingerprints']['repoGuard/v1']
+              assert r['previous_status']==props['status'] and props['decision_reason'] in r['prior_reasons']
+              if item['ruleId'].endswith('HISTORY'):
+                  assert r['was_suppressed'] and 'Arsip sintetis' in r['prior_reasons']
+              print('LOCAL',item['ruleId'],props['status'],bool(item.get('suppressions')),r['status'],props['decision_reason'])
+          # Hanya data demo, tanpa nama alat produksi dan tanpa perubahan kebijakan main.
+          doc['runs'][0]['tool']['driver']['name']='Repo Guard CSP29 QA'
+          doc['runs'][0]['automationDetails']={'id':'csp29-demo/'}
+          pathlib.Path(os.environ['RUNNER_TEMP'],'demo.sarif').write_text(json.dumps(doc))
+          PY
+      - name: Periksa akses baca dan kirim hanya matriks demo pada cabang QA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -IB - <<'PY'
+          import base64,gzip,json,os,pathlib,subprocess,time,urllib.parse
+          repo=os.environ['GITHUB_REPOSITORY']
+          ref=os.environ['GITHUB_REF']
+          sha=os.environ['GITHUB_SHA']
+          assert ref=='refs/heads/qa/csp-29-sarif-4d65342'
+          def api(path, data=None):
+              args=['gh','api','repos/'+repo+'/code-scanning/'+path]
+              if data is not None:
+                  args+=['--method','POST','--input','-']
+              return json.loads(subprocess.check_output(args,input=json.dumps(data).encode() if data else None))
+          query=urllib.parse.urlencode({'ref':ref,'per_page':100})
+          api('analyses?'+query)
+          print('READ_OK')
+          raw=pathlib.Path(os.environ['RUNNER_TEMP'],'demo.sarif').read_bytes()
+          encoded=base64.b64encode(gzip.compress(raw)).decode()
+          upload=api('sarifs',dict(commit_sha=sha,ref=ref,sarif=encoded))
+          for _ in range(40):
+              time.sleep(4)
+              response=api('sarifs/'+upload['id'])
+              if response.get('processing_status')!='pending':
+                  break
+          print('PROCESSING',response.get('processing_status'),response.get('errors'))
+          assert response.get('processing_status')=='complete'
+          for _ in range(15):
+              analyses=[a for a in api('analyses?'+query) if a['commit_sha']==sha and a['tool']['name']=='Repo Guard CSP29 QA']
+              alerts=[a for a in api('alerts?'+query) if a['tool']['name']=='Repo Guard CSP29 QA' and a['rule']['id'].startswith('CSP29-DEMO-')]
+              if analyses and len(alerts)>=4:
+                  break
+              time.sleep(4)
+          assert analyses
+          for a in analyses:
+              print('ANALYSIS',a['id'],a['results_count'],a['rules_count'],a.get('error'),a.get('warning'))
+          observed=set()
+          for a in alerts:
+              inst=a['most_recent_instance']
+              if inst['commit_sha']!=sha or inst['ref']!=ref:
+                  continue
+              rule=a['rule']['id']
+              observed.add(rule)
+              print('OBSERVED',rule,a['number'],a['state'],inst['location']['path'],inst['location']['start_line'])
+          print('MATRIX',sorted(observed))
+          assert {'CSP29-DEMO-'+k for k in ['VERIFIED','PENDING','HISTORY','PARTIAL']} <= observed
+          PY

@@ -1,0 +1,43 @@
+name: Lampirkan paket teruji ke draf Repo Guard 9 RC1
+on:
+  push:
+    branches: ['release/upload-v9.0.0-rc.1']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    if: github.repository == 'rafaelvitoadrian/repo-guard-codex' && github.ref == 'refs/heads/release/upload-v9.0.0-rc.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REV: db23c774f9e42aa6c3a46fe45cbcb825fe23fb2a
+      TAG: v9.0.0-rc.1
+      DRAFT: '507202239'
+    steps:
+      - name: Periksa SHA, draf prarilis dan digest artefak kualifikasi
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/actions/runs/53242849083" --jq '.head_sha+" "+.conclusion')" = "$REV success"
+          test "$(gh api "$repo/commits/release/repo-guard-9-candidate" --jq .sha)" = "$REV"
+          gh api "$repo/releases/$DRAFT" | jq -e --arg rev "$REV" --arg tag "$TAG" '.draft and .prerelease and .tag_name==$tag and .target_commitish==$rev and (.assets|length==0)'
+          gh api "$repo/actions/artifacts/18443152120/zip" > qualified.zip
+          echo 'f68e9f0d34c8440e65232215b8fb883a071ad757fdc4f440f59f19b0d0285627  qualified.zip' | sha256sum --check --strict
+          unzip -q qualified.zip
+          test "$(cat REVISION)" = "$REV"
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Unggah empat aset dan periksa kembali hasil unduhan
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" REVISION SHA256SUMS.txt repo-guard-codex-v9.0.0-rc.1.zip repo_guard_codex-9.0.0rc1-py3-none-any.whl
+          mkdir downloaded
+          cd downloaded
+          for file in REVISION SHA256SUMS.txt repo-guard-codex-v9.0.0-rc.1.zip repo_guard_codex-9.0.0rc1-py3-none-any.whl; do
+            url=$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT" | jq -er --arg file "$file" '.assets[]|select(.name==$file and .state=="uploaded")|.url')
+            gh api -H 'Accept: application/octet-stream' "$url" > "$file"
+            cmp "$file" "../$file"
+          done
+          sha256sum --check --strict SHA256SUMS.txt
+          test "$(cat REVISION)" = "$REV"

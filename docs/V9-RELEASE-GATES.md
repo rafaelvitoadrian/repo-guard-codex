@@ -24,7 +24,7 @@
   Codex app-server memuat skill dan MCP. Plugin installed dan enabled diuji di tiga OS.
 
 - [ ] RG08 — Patch generation dan verification telah diuji.
-  Patch T1 dan rollback sintetis lulus. Model Codex nyata menunggu persetujuan CSP-17.
+  Patch T1 dan rollback sintetis lulus. [Uji Codex nyata](V9-PATCH.md) terhenti ketika triase, sehingga RG08 tetap terbuka.
 
 - [x] RG09 — Privacy dan permission tests lulus.
   Uji otorisasi dashboard, redaksi, pencabutan, variabel dan isolasi lokal lulus.

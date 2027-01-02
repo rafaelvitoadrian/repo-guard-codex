@@ -1,6 +1,6 @@
 # Repo Guard 9.0.0-rc.1 · 2 Januari 2027 UTC
 
-Kandidat pengujian pada [PR #4](https://github.com/rafaelvitoadrian/repo-guard-codex/pull/4). Versi stabil masih v8.0.0 pada 7a8f59a. Tidak ada persetujuan baru untuk sesi inferensi. Jangan menggabungkan atau menerbitkan v9.0.0 selama ada kriteria dan gate terbuka.
+Kandidat pengujian pada [PR #4](https://github.com/rafaelvitoadrian/repo-guard-codex/pull/4). Versi stabil masih v8.0.0 pada 7a8f59a. Izin satu percobaan CSP-17 telah dipakai. Hasilnya belum memenuhi kriteria. Jangan menggabungkan atau menerbitkan v9.0.0 selama ada kriteria dan gate terbuka.
 
 | Epic | Selesai | Terblokir | Kriteria terverifikasi | Bukti |
 |---|---:|---:|---:|---|
@@ -20,5 +20,7 @@ Tidak ada pekerjaan aktif di luar delapan tiket yang terblokir. Jira memiliki 17
 2. Integrasi panel, pengingat, aktivasi eksplisit, dashboard, sumber dan CI. [Kualifikasi c2f09f0](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53178611494) meliputi 154 tes, tiga sistem dan pengunduhan ulang paket.
 3. [Kualifikasi f41e167](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53179197799) mencakup 156 tes, perbandingan dengan acuan manusia dan migrasi. Tidak ada perbandingan nyata dua produk.
 4. 2601161 memperbaiki pelepasan kunci di Windows. 6160137 menghentikan antrean saat autentikasi, izin atau kuota ditolak. Lihat [hasil tes](V9-TEST-RESULTS.md) dan [instruksi melanjutkan](V9-HANDOFF.md).
+5. [Prarilis RC1](https://github.com/rafaelvitoadrian/repo-guard-codex/releases/tag/v9.0.0-rc.1) diterbitkan pada db23c77. [Delapan job](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53242849083) lulus dan [aset terverifikasi](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53243250084).
+6. [CSP-17](V9-PATCH.md) berhenti saat triase pada sesi nyata pertama. Pembacaan batas akun mendapat HTTP 401. Pemeriksaan akses sebelum inferensi dan perbaikan pencatatan tersedia pada cabang kandidat sejak a9bd682. Aset RC1 tidak diubah.
 
 [Gate](V9-RELEASE-GATES.md) dengan bukti pada checkpoint ini berjumlah 9/20. Verifikasi ulang semua gate pada calon revisi stabil. Perbedaan yang masih terbuka tidak dikecualikan melalui keputusan teknis tim.

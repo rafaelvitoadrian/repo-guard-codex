@@ -27,3 +27,10 @@ python3 -IB tests/qualification/scale.py .
 python3 -IB tests/qualification/queue_v9.py .
 bash tests/qualification/package.sh ../paket-baru
 ```
+
+## Putaran lanjutan 2 Januari UTC
+
+- Sebelum perbaikan kunci Windows, LOCAL 156/156 dalam 195,258 detik, 0 gagal dan 0 dilewati. [Seluruh delapan job CI f41e167](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53179197799) berhasil. Pemeriksaan AST independen mencocokkan 120 nama tes lama. Dua uji aritmetika CSP-24 tidak membuktikan akurasi produk.
+- CSP-14 dan CSP-25 pada 2601161. Kunci ditutup sebelum penghapusan. Dua uji sumber lulus lokal. [CI](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53242271878) menambahkan persetujuan dan pencabutan berkas pada instalasi kandidat.
+- CSP-17 pada 6160137. Reviewer terpisah mereproduksi cacat penghentian, lalu memeriksa kembali enam tes patch, 12 skenario penolakan sintetis dan kesamaan 46 modul wheel dengan ZIP. Hasil sesuai untuk kandidat. Semua panggilan provider pada tes ini sintetis. Tiga regresi baru meningkatkan jumlah tes wajib ke 159. Workflow menolak tes gagal dan skip. Lihat [kualifikasi berdasarkan SHA](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/workflows/qualify.yml?query=branch%3Arelease%2Frepo-guard-9-candidate) untuk hasil putaran terbaru.
+- **LOCAL 6160137**, 159 lulus dalam 177,253 detik dengan RG_BWRAP_TESTS=1, 0 gagal dan 0 dilewati. Perbandingan nama kelas dan metode melalui AST mengonfirmasi 120 tes v8 masih ada, 39 tes tambahan. Ruff E9 dan F serta git diff --check lulus. Pengulangan lokal dan CI menghitung rangkaian yang sama.

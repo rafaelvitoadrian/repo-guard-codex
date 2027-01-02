@@ -1,2 +1,24 @@
-# Progres v9
-Baseline v8.0.0 terverifikasi di GitHub. Seluruh tiket mulai dari To Do. Lihat [checklist](V9-CHECKLIST.csv).
+# Repo Guard 9.0.0-rc.1 · 2 Januari 2027 UTC
+
+Kandidat pengujian pada [PR #4](https://github.com/rafaelvitoadrian/repo-guard-codex/pull/4). Versi stabil masih v8.0.0 pada 7a8f59a. Tidak ada persetujuan baru untuk sesi inferensi. Jangan menggabungkan atau menerbitkan v9.0.0 selama ada kriteria dan gate terbuka.
+
+| Epic | Selesai | Terblokir | Kriteria terverifikasi | Bukti |
+|---|---:|---:|---:|---|
+| CSP-1 · Antarmuka | 4 | 2 | 9/12 | [Panel](V9-REVIEW-PANEL-SOURCES.md) |
+| CSP-3 · Dashboard | 4 | 1 | 9/10 | [Dashboard](V9-DASHBOARD.md), [sumber](V9-SOURCES.md) |
+| CSP-5 · Patch | 0 | 1 | 0/2 | [T1](V9-PATCH.md) |
+| CSP-4 · Model | 2 | 2 | 6/8 | [Matriks](V9-MODEL.md) |
+| CSP-2 · Benchmark | 3 | 1 | 6/8 | [Pengukuran](V9-REVIEW-SCALE.md) |
+| CSP-26 · CI | 4 | 1 | 9/10 | [Kontrak](V9-CI.md), [review](V9-REVIEW-MODEL-CI.md) |
+| **Total** | **17** | **8** | **39/50** | [Checklist](V9-CHECKLIST.csv) |
+
+Tidak ada pekerjaan aktif di luar delapan tiket yang terblokir. Jira memiliki 17 Task Done, delapan In Progress berlabel blocked dan enam Epic In Progress. Ke-25 Task memiliki komentar bukti. Tidak ada subtask atau perluasan baseline. Verifikasi melalui kueri proyek dan label tanggal 2 Januari. Kolom Commit di CSV menunjuk revisi implementasi atau bukti yang dapat ditelusuri. Setiap baris mempertahankan kedua kriteria Jira asli.
+
+## Riwayat verifikasi
+
+1. [Acuan 7a8f59a](RILIS-V8.md) dan [protokol 1aec642](V9-BENCHMARK.md). Semua ID v8 dan T1–T7 dipertahankan.
+2. Integrasi panel, pengingat, aktivasi eksplisit, dashboard, sumber dan CI. [Kualifikasi c2f09f0](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53178611494) meliputi 154 tes, tiga sistem dan pengunduhan ulang paket.
+3. [Kualifikasi f41e167](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53179197799) mencakup 156 tes, perbandingan dengan acuan manusia dan migrasi. Tidak ada perbandingan nyata dua produk.
+4. 2601161 memperbaiki pelepasan kunci di Windows. 6160137 menghentikan antrean saat autentikasi, izin atau kuota ditolak. Lihat [hasil tes](V9-TEST-RESULTS.md) dan [instruksi melanjutkan](V9-HANDOFF.md).
+
+[Gate](V9-RELEASE-GATES.md) dengan bukti pada checkpoint ini berjumlah 9/20. Verifikasi ulang semua gate pada calon revisi stabil. Perbedaan yang masih terbuka tidak dikecualikan melalui keputusan teknis tim.

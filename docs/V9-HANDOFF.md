@@ -2,10 +2,10 @@
 
 Branch `release/repo-guard-9-candidate`, [draft PR #4](https://github.com/rafaelvitoadrian/repo-guard-codex/pull/4), kandidat 9.0.0-rc.1. Perubahan terakhir pada alat kualifikasi `a9bd682a367c8a89bac3cdfaaac20b5067eac249`. Gunakan `git rev-parse HEAD` untuk SHA checkpoint dokumentasi. REVISION paket RC1 tetap db23c77. [HEAD branch](https://github.com/rafaelvitoadrian/repo-guard-codex/commits/release/repo-guard-9-candidate) dapat bertambah. main dan tag stabil v8.0.0 masih pada 7a8f59a.
 
-- Selesai 17 Task, CSP-6, 8, 10–12, 14–16, 19, 21–23, 25, 27–28, 30–31.
-- Tersisa delapan Task dengan label blocked, CSP-7, 9, 13, 17, 18, 20, 24 dan 29. Baca [tindakan tiap blocker](V9-BLOCKERS.md). Semua Epic tetap terbuka.
-- Sebanyak 39 dari 50 kriteria sudah terverifikasi. [Checklist](V9-CHECKLIST.csv) mencatat hasil kedua AC per Task. Lihat [gate](V9-RELEASE-GATES.md) dan [keputusan](V9-DECISIONS.md). Dilarang menerbitkan stable atau merge sebelum audit akhir.
-- Regresi lokal 163 tes lulus, 0 gagal dan 0 dilewati. Sepuluh tes patch lulus setelah perbaikan. Satu uji nyata CSP-17 gagal terpisah dari suite offline. Ulangi pemeriksaan status setelah push checkpoint. Gunakan perintah di bawah untuk melihat run yang masih menunggu. Untuk setiap SHA kandidat, periksa job offline, fixture, transfer, paket, unduh ulang dan tiga platform. Workflow PR draft bisa melewati tahap model.
+- Selesai 18 Task, CSP-6, 8, 10–12, 14–17, 19, 21–23, 25, 27–28, 30–31.
+- Tersisa tujuh Task dengan label blocked, CSP-7, 9, 13, 18, 20, 24 dan 29. Baca [tindakan tiap blocker](V9-BLOCKERS.md). CSP-5 selesai, lima Epic tetap terbuka.
+- Sebanyak 41 dari 50 kriteria sudah terverifikasi. [Checklist](V9-CHECKLIST.csv) mencatat hasil kedua AC per Task. Lihat [gate](V9-RELEASE-GATES.md) dan [keputusan](V9-DECISIONS.md). Dilarang menerbitkan stable atau merge sebelum audit akhir.
+- Regresi lokal 163 tes lulus, 0 gagal dan 0 dilewati. Sepuluh tes patch lulus setelah perbaikan. Percobaan awal CSP-17 gagal. Setelah login dan persetujuan baru, [profil penuh pada 504a644](V9-PATCH.md) lulus dalam 82,049 detik. RG08 terpenuhi, total 10/20. Ulangi pemeriksaan status setelah push checkpoint. Gunakan perintah di bawah untuk melihat run yang masih menunggu. Untuk setiap SHA kandidat, periksa job offline, fixture, transfer, paket, unduh ulang dan tiga platform. Workflow PR draft bisa melewati tahap model.
 
 ## Tindakan pertama saat melanjutkan
 
@@ -25,4 +25,4 @@ RG_BWRAP_TESTS=1 python3 -B -m unittest discover -s tests -v
 python3 -B tests/qualification/platforms.py
 ```
 
-Lanjutkan hanya tiket yang prasyaratnya baru terpenuhi. CSP-17 gagal pada sesi nyata pertama, tanpa retry. Penggunaan token tidak diketahui. Akses baca batas akun mengembalikan HTTP 401. Tunggu pemilik memulihkan login Codex. Sesudah itu jalankan `python3 -IB tests/qualification/codex_access.py` tanpa inferensi. Jika hasilnya ready, minta persetujuan eksplisit untuk percobaan baru sebelum menjalankan [profil T1](V9-PATCH.md). Belum ada izin pemakaian API lain. Jangan meneruskan kode privat, mengulang izin v8 atau menurunkan persyaratan native. Jika tidak tersedia, dokumentasikan keputusan pemilik atas batas klien. Pengujian offline, migrasi dan pembuatan paket ada di [V9-TEST-RESULTS](V9-TEST-RESULTS.md) dan [V9-MIGRATION](V9-MIGRATION.md).
+Lanjutkan hanya tiket yang prasyaratnya baru terpenuhi. Jangan mengulang CSP-17. Kesepuluh sesi yang diizinkan telah digunakan. Periksa dahulu ketersediaan Codex Desktop untuk CSP-7 dan CSP-9 serta akses baca Code Scanning untuk CSP-29. Bila akses tersedia, ikuti V9-BLOCKERS.md. Belum ada izin pemakaian API lain. Jangan meneruskan kode privat, mengulang izin v8 atau menurunkan persyaratan native. Jika tidak tersedia, dokumentasikan keputusan pemilik atas batas klien. Pengujian offline, migrasi dan pembuatan paket ada di [V9-TEST-RESULTS](V9-TEST-RESULTS.md) dan [V9-MIGRATION](V9-MIGRATION.md).

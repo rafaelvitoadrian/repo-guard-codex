@@ -41,3 +41,9 @@ bash tests/qualification/package.sh ../paket-baru
 - **SIMULATED · lulus** pada db23c77. [Penolakan](V9-CSP-17-SIMULATED.json) menahan paket, menjaga berkas dan indeks. Lihat [hasil per kriteria](V9-PATCH.md).
 - **LOCAL** selama perbaikan. Regresi 163 lulus dalam 137,081 detik dengan RG_BWRAP_TESTS=1 tanpa kegagalan atau skip. Sepuluh tes patch, termasuk empat tes baru, lulus lagi setelah koreksi akhir a9bd682. Ruff dan git diff --check lulus. Validasi CI pada HEAD mencakup seluruh rangkaian.
 - **Review independen** mengidentifikasi risiko total nol atau kedaluwarsa jika eksekusi terputus, salah klasifikasi kode HTTP, dan pemakaian persentase tanpa izin eksplisit. Pengujian sekarang mencakup panel belum lengkap, penolakan akun tanpa inferensi, batas individu dan kontrol pengeluaran. Tidak ada identitas akun atau pesan mentah pada hasil.
+
+## CSP-17 setelah autentikasi dipulihkan
+
+- **REAL · lulus** pada [504a644](https://github.com/rafaelvitoadrian/repo-guard-codex/commit/504a64403ccebe058e96e38e72f2aefd3c22279e). Satu persetujuan baru, 10 sesi independen, 150.558 token, 82,049 detik. Tidak ada retry. AC1 dan AC2 serta RG08 terverifikasi. [Rincian per tahap](V9-PATCH.md) dan [jurnal](V9-CSP-17-REAL-2.json).
+- **LOCAL**. Penerapan, pengujian sebelum dan sesudah pada dua tahap, pembalikan, integritas indeks dan penolakan berkas yang diubah lulus. **SIMULATED**. Skenario reject terpisah menahan paket pada revisi yang sama. Token sintetis tidak dicampur dengan metrik nyata.
+- **CI**. [Kualifikasi 504a644](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/runs/53250840522) meluluskan 8 job, 163 tes dalam 96,960 detik, tanpa kegagalan atau skip pada suite regresi. Pengujian model dilakukan terpisah dari CI.

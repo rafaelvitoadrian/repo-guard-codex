@@ -1,12 +1,12 @@
 # Pemeriksaan akhir v9
 
-9 dari 20 pemeriksaan didukung bukti saat checkpoint kandidat. Gate terbuka tetap wajib. Angka ini tidak mengizinkan rilis stabil.
+10 dari 20 pemeriksaan didukung bukti saat checkpoint kandidat. Gate terbuka tetap wajib. Angka ini tidak mengizinkan rilis stabil.
 
 - [x] RG01 — Seluruh 25 Task telah diperiksa.
   Jira, implementasi dan dua kriteria per tiket telah dicocokkan di V9-CHECKLIST.csv.
 
 - [ ] RG02 — Seluruh 50 acceptance criteria telah diverifikasi.
-  39/50. Masih ada 11 kriteria yang memerlukan bukti eksternal.
+  41/50. Masih ada 9 kriteria yang memerlukan bukti eksternal.
 
 - [x] RG03 — Regression baseline v8 tetap berfungsi.
   120 nama tes acuan dipertahankan, termasuk T1–T7. Lihat V9-TEST-RESULTS.md.
@@ -23,8 +23,8 @@
 - [x] RG07 — MCP dan plugin installation telah diuji.
   Codex app-server memuat skill dan MCP. Plugin installed dan enabled diuji di tiga OS.
 
-- [ ] RG08 — Patch generation dan verification telah diuji.
-  Patch T1 dan rollback sintetis lulus. [Uji Codex nyata](V9-PATCH.md) terhenti ketika triase, sehingga RG08 tetap terbuka.
+- [x] RG08 — Patch generation dan verification telah diuji.
+  [CSP-17 pada 504a644](V9-PATCH.md) lulus dengan sepuluh sesi nyata, dua regresi 1→0, rollback dan deteksi manipulasi. Uji terpisah menahan paket yang ditolak secara sintetis.
 
 - [x] RG09 — Privacy dan permission tests lulus.
   Uji otorisasi dashboard, redaksi, pencabutan, variabel dan isolasi lokal lulus.
@@ -57,7 +57,7 @@
   Belum ada regresi terbuka yang diketahui. Audit ulang pada revisi lengkap setelah uji eksternal.
 
 - [x] RG19 — Jira sesuai kondisi implementasi aktual.
-  Semua tiket memiliki komentar bukti. 17 Done dan 8 In Progress berlabel blocked pada 2 Januari UTC.
+  Seluruh Task memiliki komentar bukti. 18 Done dan 7 In Progress berlabel blocked pada 2 Januari UTC.
 
 - [ ] RG20 — Final release audit selesai.
   Audit stabil menunggu seluruh bukti dan keputusan cakupan resmi.

@@ -56,11 +56,11 @@ Durasi hanya mengukur alur lokal dengan transport pengganti. Tidak ada kesimpula
 
 ### Matriks pengujian akun (CSP-20)
 
-**BLOCKED** untuk validasi REAL v9. Tidak ada sesi model baru. Kolom model, waktu, penggunaan, biaya dan hasil ekspor nyata masih belum tersedia untuk seluruh baris. Syarat lokal diperiksa tanpa menghubungi API inference.
+**BLOCKED** untuk validasi nyata penyedia selain Codex. [Uji Codex CSP-17](V9-PATCH.md) tidak mencakup penyedia tersebut. Syarat lokal diperiksa tanpa menghubungi API inference.
 
 | Adaptor | Jalur | Autentikasi | Reasoning | Cepat | Keadaan lokal |
 |---|---|---|---|---|---|
-| Codex | CLI | Login Codex | low, medium, high | Tidak | Menunggu kuota |
+| Codex | CLI | Login Codex | low, medium, high | Tidak | T1 lulus, sepuluh sesi nyata |
 | OpenAI | CLI, repo-guard.yml | API key | Sesuai model | Daftar di atas | Kunci belum tersedia |
 | Anthropic | CLI, repo-guard.yml | API key atau federasi | Tidak | Tidak | Akses belum tersedia |
 | Azure | CLI, azure-review.yml | Azure CLI | Sesuai deployment | Tidak | Resource dan az belum tersedia |

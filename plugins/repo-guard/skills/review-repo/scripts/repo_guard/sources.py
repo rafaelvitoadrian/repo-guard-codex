@@ -33,28 +33,28 @@ def manage(args):
         return
     runs.root().mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = runs.root() / "sources.lock"
-    with lock.open("x"):
-        try:
-            path, entries = registry()
-            name = safe_path(args.approve or args.revoke)
-            if args.approve:
-                days = args.days if args.days is not None else 7
-                if (
-                    not name.endswith(".json")
-                    or name not in tree(commit("HEAD"))
-                    or redact(name) != name
-                    or not 1 <= days <= 90
-                    or len(set(entries) | {name}) > 12
-                ):
-                    raise ValueError("Pilih hingga 12 berkas JSON Git, usia 1–90 hari")
-                entries[name] = days
-            elif args.days is not None:
-                raise ValueError("--days memerlukan --approve")
-            else:
-                entries.pop(name, None)
-            save(path, entries)
-        finally:
-            lock.unlink()
+    lock.touch(mode=0o600, exist_ok=False)
+    try:
+        path, entries = registry()
+        name = safe_path(args.approve or args.revoke)
+        if args.approve:
+            days = args.days if args.days is not None else 7
+            if (
+                not name.endswith(".json")
+                or name not in tree(commit("HEAD"))
+                or redact(name) != name
+                or not 1 <= days <= 90
+                or len(set(entries) | {name}) > 12
+            ):
+                raise ValueError("Pilih hingga 12 berkas JSON Git, usia 1–90 hari")
+            entries[name] = days
+        elif args.days is not None:
+            raise ValueError("--days memerlukan --approve")
+        else:
+            entries.pop(name, None)
+        save(path, entries)
+    finally:
+        lock.unlink()
     print(json.dumps(entries, indent=2))
 
 

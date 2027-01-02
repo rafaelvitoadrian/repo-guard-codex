@@ -22,6 +22,7 @@ def main(folder):
     home.mkdir()
     work = folder / "demo"
     prepare(work)
+    (work / "staging.json").write_bytes(b'{"facts":{}}')
     src = folder / "src"
     codex = shutil.which("codex")
     if not codex:
@@ -39,6 +40,17 @@ def main(folder):
         sys.version,
         check("git", "--version"),
         check(codex, "--version"),
+    )
+    check("git", "add", "staging.json")
+    check(
+        "git",
+        "-c",
+        "user.name=Demo",
+        "-c",
+        "user.email=demo@example.org",
+        "commit",
+        "-qm",
+        "Deklarasi lokal",
     )
     archive = folder / "baseline.zip"
     subprocess.check_call(
@@ -78,6 +90,14 @@ def main(folder):
             return check(sys.executable, "-IB", script, *args, **kw)
 
         assert cli("--version") == "Repo Guard " + version
+        if version == VERSION:
+            assert json.loads(
+                cli("deployment-sources", "--approve", "staging.json")
+            ) == {"staging.json": 7}
+            assert (
+                json.loads(cli("deployment-sources", "--revoke", "staging.json")) == {}
+            )
+            print("PASS persetujuan dan pencabutan sumber")
         if saved:
             assert saved.read_bytes() == original
             assert "DEMO-RETENTION" in cli("show", saved.parent.name)

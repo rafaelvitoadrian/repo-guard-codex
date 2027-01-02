@@ -106,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: [ubuntu-22.04, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: '1'

@@ -1,7 +1,7 @@
 name: Qualify Repo Guard candidate
 on:
   push:
-    branches: ['release/repo-guard-8-candidate', 'release/repo-guard-9-candidate']
+    branches: ['main', 'release/repo-guard-8-candidate', 'release/repo-guard-9-candidate']
   workflow_dispatch:
 permissions:
   contents: read
@@ -117,6 +117,18 @@ jobs:
           persist-credentials: false
       - run: npm install --global @openai/codex@0.172.0-alpha.2
       - run: python -B tests/qualification/platforms.py
+      - name: Verifikasi MCP, plugin dan kompatibilitas jurnal lama
+        if: runner.os == 'Linux'
+        run: |
+          bash tests/smoke.sh
+          bash tests/upgrade.sh
+          git diff --exit-code
+          git diff --cached --exit-code
+      - name: Konfirmasi konfigurasi tanpa inferensi sebelum rilis
+        if: github.ref == 'refs/heads/release/repo-guard-9-candidate' && runner.os == 'Linux'
+        env:
+          ACTIVE: ${{ vars.REPO_GUARD_AI == 'true' }}
+        run: test "$ACTIVE" = false
   verify-archives:
     needs: package
     runs-on: ubuntu-latest

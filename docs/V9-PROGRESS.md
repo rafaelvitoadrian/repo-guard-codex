@@ -1,8 +1,8 @@
-# Repo Guard 9.0.0-rc.1 · 2 Januari 2027 UTC
+# Repo Guard 9.0.0 · 2 Januari 2027 UTC
 
-Kandidat pengujian pada [PR #4](https://github.com/rafaelvitoadrian/repo-guard-codex/pull/4). Versi stabil masih v8.0.0 pada 7a8f59a. Validasi patch CSP-17 lulus setelah pemulihan akses dan persetujuan baru. Jangan menggabungkan atau menerbitkan v9.0.0 selama ada kriteria dan gate terbuka.
+[PR #4](https://github.com/rafaelvitoadrian/repo-guard-codex/pull/4) · [Rilis dan cakupan](RILIS-V9.md). Codex adalah penyedia utama. Sebanyak 38/38 kriteria wajib dan 4/12 kriteria opsional telah terverifikasi.
 
-| Epic | Selesai | Terblokir | Kriteria terverifikasi | Bukti |
+| Epic | Selesai | Opsional terbuka | Kriteria terverifikasi | Bukti |
 |---|---:|---:|---:|---|
 | CSP-1 · Antarmuka | 4 | 2 | 9/12 | [Panel](V9-REVIEW-PANEL-SOURCES.md) |
 | CSP-3 · Dashboard | 4 | 1 | 9/10 | [Dashboard](V9-DASHBOARD.md), [sumber](V9-SOURCES.md) |
@@ -25,4 +25,4 @@ Jira memiliki 19 Task Done dan enam In Progress berlabel blocked. Epic CSP-5 dan
 7. Percobaan baru yang disetujui pada 504a644 lulus. Sepuluh sesi Codex nyata, 150.558 token, 82,049 detik, dua regresi 1→0 dan rollback. Penolakan terpisah diuji secara sintetis. [Bukti](V9-PATCH.md).
 8. [CSP-29](V9-CI.md#csp-29--keterlihatan-triase) lulus pada layanan Code Scanning melalui GitHub Actions. Dua analisis QA menghasilkan lima nomor alert yang sama. Analisis penutup menyisakan nol alert QA terbuka.
 
-[Gate](V9-RELEASE-GATES.md) dengan bukti pada checkpoint ini berjumlah 10/20. Verifikasi ulang semua gate pada calon revisi stabil. Perbedaan yang masih terbuka tidak dikecualikan melalui keputusan teknis tim.
+8. Pemilik menyetujui enam tugas opsional untuk rilis stabil. Lihat [audit 20 pemeriksaan](V9-RELEASE-GATES.md) dan [handoff](V9-HANDOFF.md).

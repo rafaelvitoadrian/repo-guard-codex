@@ -1,4 +1,8 @@
-# Bukti pengujian 9.0.0-rc.1
+# Bukti pengujian 9.0.0
+
+[Hasil kualifikasi](https://github.com/rafaelvitoadrian/repo-guard-codex/actions/workflows/qualify.yml) harus diperiksa sesuai SHA. Rangkaian 163 tes, instalasi di tiga OS, pengujian paket serta verifikasi arsip dijalankan ulang pada cabang kandidat dan main. Tautan run final tersedia pada [rilis GitHub](https://github.com/rafaelvitoadrian/repo-guard-codex/releases/tag/v9.0.0). Enam [tugas opsional](V9-BLOCKERS.md) tetap tercatat terpisah.
+
+## Riwayat bukti kandidat dan prarilis
 
 ## Regresi dan integrasi
 

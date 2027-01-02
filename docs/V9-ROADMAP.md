@@ -6,3 +6,5 @@
 2. Kerjakan paralel panel (CSP-1), dashboard dan sumber (CSP-3), model (CSP-4), CI (CSP-26) dan pengukuran (CSP-2). Tinjau silang perubahan dan ukur ulang kandidat.
 3. Setelah persetujuan kuota, uji patch Codex (CSP-5) dan provider. Validasi native dan pembanding hanya melalui akses resmi.
 4. Tinjau RG01–RG20 sebelum mengubah versi menjadi stabil, menggabungkan ke main, membuat tag dan menerbitkan paket. Pertahankan kandidat selama bukti belum lengkap.
+
+Status 2 Januari 2027 UTC. [Keputusan pemilik](V9-DECISIONS.md) menetapkan Codex sebagai cakupan utama. [Enam tiket opsional](V9-BLOCKERS.md) tetap tercatat untuk tindak lanjut.

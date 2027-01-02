@@ -1,6 +1,6 @@
-# Batas kandidat dan tindakan untuk membuka blokir
+# Batas dukungan v9.0.0 dan validasi opsional
 
-Jira CSP menyediakan To Do, In Progress dan Done. Semua hambatan menggunakan label blocked dengan status In Progress. Jangan menutup Epic yang masih memiliki Task ini.
+Pemilik menetapkan enam tiket berikut sebagai opsional untuk 9.0.0. Label blocked menjelaskan prasyarat eksternal, sedangkan optional-v9.0.0 menandai pengecualian rilis. Status tetap In Progress. Empat Epic masih terbuka. Tidak ada izin tambahan untuk memakai penyedia atau melakukan pengujian berbayar.
 
 | Tiket | Bukti yang belum tersedia | Langkah berikut |
 |---|---|---|
